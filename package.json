@@ -1,0 +1,8 @@
+{
+  "name": "schollygoappv3-ui",
+  "version": "1.0.0",
+  "description": "SchollyGo student UI",
+  "scripts": {
+    "start": "cd frontend/schollygov1 && npm run dev"
+  }
+}

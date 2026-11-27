@@ -1,0 +1,11 @@
+services:
+  frontend:
+    build:
+      context: ./frontend/schollygov1
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ${VITE_API_URL:?Set VITE_API_URL to your API base URL}
+    container_name: schollygo_frontend
+    restart: always
+    ports:
+      - "127.0.0.1:3001:80"
