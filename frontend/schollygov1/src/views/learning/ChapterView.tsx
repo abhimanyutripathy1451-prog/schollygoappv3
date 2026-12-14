@@ -1,3 +1,4 @@
+import { API_BASE } from '../../config/api';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
     ArrowLeft, Bell, Medal, Lock, ChevronRight, RotateCcw, Info, Loader2, AlertOctagon,
@@ -10,6 +11,13 @@ import { useAuthStore } from '../../stores/auth';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Badge } from '../../components/ui/Badge';
+import { AccuracySummary } from '../../utils/accuracy';
+
+const recentAccuracyPercentage = (accuracy?: AccuracySummary | null) => {
+    const recent = accuracy?.recent;
+    return recent?.evidence_sufficient && recent.accuracy_percentage != null
+        ? `${Math.round(recent.accuracy_percentage)}%` : '—';
+};
 
 interface Chapter {
     id: string | number;
@@ -19,6 +27,9 @@ interface Chapter {
     title_translations?: any;
     status: 'proficient' | 'practicing' | 'untested';
     accuracy: number;
+    accuracy_summary?: AccuracySummary;
+    confirmed_proficiency?: string | null;
+    completed_topic_practices?: number;
     easy_accuracy?: number;
     medium_accuracy?: number;
     hard_accuracy?: number;
@@ -40,11 +51,11 @@ interface Subject {
     name_translations?: any;
     icon: string;
     progress?: number;
+    accuracy?: AccuracySummary;
 }
 
 interface ChapterViewProps {
     apiBase?: string;
-    onLogout: () => void;
     onNavigate: (route: string) => void;
     onViewChapter?: (chapter: Chapter) => void;
 }
@@ -59,6 +70,7 @@ const getDefaultIcon = (name: string) => {
 };
 
 const renderIcon = (iconName: string, className = "w-6 h-6") => {
+    if (iconName?.includes('ph-')) return <i className={`${iconName} ${className}`} />;
     switch (iconName) {
         case 'calculator': return <Calculator className={className} />;
         case 'flask': return <FlaskConical className={className} />;
@@ -69,8 +81,7 @@ const renderIcon = (iconName: string, className = "w-6 h-6") => {
 };
 
 export default function ChapterView({
-    apiBase = import.meta.env.VITE_API_URL || '',
-    onLogout,
+    apiBase = API_BASE,
     onNavigate,
     onViewChapter
 }: ChapterViewProps) {
@@ -99,97 +110,12 @@ export default function ChapterView({
     const loadingSubjects = useRef(new Set<string | number>());
     const chaptersRecord = chaptersCache;
 
-    const { user } = useAuthStore();
-
-    const getAuthHeaders = () => {
-        const token = localStorage.getItem('access_token') || localStorage.getItem('token') || sessionStorage.getItem('access_token') || sessionStorage.getItem('token') || '';
-        return {
-            'Authorization': `Bearer ${token}`
-        };
-    };
-
-    const resolveActiveSubject = (queryStr: string | number, currentSubjects: Subject[]) => {
-        if (!currentSubjects.length) return;
-
-        const query = String(queryStr).toLowerCase();
-
-        const exactIdMatch = currentSubjects.find(s => String(s.id) === query);
-        if (exactIdMatch) {
-            setActiveSubjectId(exactIdMatch.id);
-            return;
-        }
-
-        const matched = currentSubjects.find(s => {
-            const name = s.name.toLowerCase();
-            if ((query === 'sst' || query === 'social') && name.includes('social')) return true;
-            if (query === 'sci' && name.includes('science')) return true;
-            if (query === 'math' && name.includes('math')) return true;
-            return name.includes(query);
-        });
-
-        setActiveSubjectId(matched ? matched.id : currentSubjects[0]?.id || null);
-    };
-
-    const loadSubjects = async () => {
-        try {
-            const curriculumCode = user?.curriculum_code;
-            const grade = user?.grade;
-
-            if (!curriculumCode) {
-                setFetchError('Curriculum is missing in your profile. Please update it.');
-                setIsLoading(false);
-                return;
-            }
-
-            const res = await fetch(`${apiBase}/curriculum/subjects?curriculum_code=${encodeURIComponent(curriculumCode)}`, {
-                headers: getAuthHeaders()
-            });
-
-            if (res.status === 401) {
-                console.warn('Session expired or unauthorized.');
-                onLogout();
-                return;
-            }
-
-            if (!res.ok) throw new Error('Failed to load subjects');
-
-            const data = await res.json();
-
-            const parsedSubjects = data.map((s: any) => {
-                const trans = typeof s.name_translations === 'string' ? JSON.parse(s.name_translations) : (s.name_translations || {});
-                return {
-                    id: s.subject_code || s.id,
-                    name: s.name || trans.en || 'Subject',
-                    name_translations: trans,
-                    icon: s.icon || s.icon_class || getDefaultIcon(s.name || trans.en || 'Subject'),
-                    progress: Number(s.progress) || 0,
-                    curriculum_medium: s.curriculum_medium,
-                };
-            });
-
-            setSubjects(parsedSubjects);
-            if (parsedSubjects.length === 0) {
-                setIsLoading(false);
-            } else {
-                resolveActiveSubject(selectedSubject, parsedSubjects);
-            }
-
-        } catch (err: any) {
-            console.error("Failed to fetch subjects:", err);
-            setFetchError("Our servers are currently resting. Please try again later. 😊");
-        }
-    };
+    const { user, authenticatedFetch } = useAuthStore();
 
     useEffect(() => {
-        loadSubjects();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
-
-    useEffect(() => {
-        if (subjects.length > 0) {
-            resolveActiveSubject(selectedSubject, subjects);
-        }
-    }, [selectedSubject, subjects]);
+        setActiveSubjectId(selectedSubject || null);
+        setFetchError(null);
+    }, [selectedSubject]);
 
     const loadChapters = async (subjectCode: string | number) => {
         if (!subjectCode || subjectCode === 'undefined') return;
@@ -206,13 +132,20 @@ export default function ChapterView({
         loadingSubjects.current.add(subjectCode);
 
         try {
-            const headers = getAuthHeaders();
-
-            const chRes = await fetch(`${apiBase}/curriculum/subjects/${subjectCode}/chapters`, { headers });
+            const chRes = await authenticatedFetch(`${apiBase}/subjects/${encodeURIComponent(String(subjectCode))}/chapters`);
             if (!chRes.ok) throw new Error('Failed to load chapters');
             const chaptersData = await chRes.json();
+            if (!chaptersData?.subject || !Array.isArray(chaptersData.chapters)) throw new Error('Unexpected chapters response');
+            const subject = chaptersData.subject;
+            setSubjects([{
+                id: subject.code,
+                name: subject.name,
+                icon: subject.icon_class || getDefaultIcon(subject.name),
+                accuracy: subject.accuracy,
+                curriculum_medium: subject.medium,
+            }]);
 
-            const formattedChapters: Chapter[] = chaptersData.map((ch: any) => {
+            const formattedChapters: Chapter[] = chaptersData.chapters.map((ch: any) => {
                 const parseSafe = (val: any) => {
                     if (!val) return {};
                     if (typeof val === 'string') {
@@ -224,24 +157,27 @@ export default function ChapterView({
                 const modTrans = parseSafe(ch.module_translations);
                 const titleTrans = parseSafe(ch.title_translations);
                 return {
-                    id: ch.id,
+                    id: ch.code,
                     module: ch.module_name || modTrans.en || 'General',
                     module_translations: modTrans,
                     title: ch.title || titleTrans.en || 'Chapter',
                     title_translations: titleTrans,
                     description: ch.description,
                     status: ch.status || 'untested',
-                    accuracy: ch.accuracy || 0,
+                    accuracy: Number(ch.mastery_percentage ?? 0),
+                    accuracy_summary: ch.accuracy,
+                    confirmed_proficiency: ch.learning_analytics?.confirmed_proficiency ?? null,
+                    completed_topic_practices: Number(ch.learning_analytics?.completed_topic_practices ?? 0),
                     easy_accuracy: ch.easy_accuracy || 0,
                     medium_accuracy: ch.medium_accuracy || 0,
                     hard_accuracy: ch.hard_accuracy || 0,
-                    attempts: ch.attempts || 0
+                    attempts: Number(ch.lifetime_attempts ?? 0)
                 };
             });
 
             setChaptersCache(subjectCode.toString(), formattedChapters);
         } catch (err: any) {
-            console.error("Failed to fetch chapters:", err);
+            console.error('Request failed in ChapterView');
             setFetchError("Unable to fetch chapters at this moment. Please try again. 😊");
         } finally {
             loadingSubjects.current.delete(subjectCode);
@@ -294,7 +230,7 @@ export default function ChapterView({
             {/* Mobile Header */}
             <header className="md:hidden flex items-center justify-between p-4 sticky top-0 bg-deep-space/90 backdrop-blur-md z-30 border-b border-white/5">
                 <div className="flex items-center gap-3">
-                    <button onClick={() => onNavigate('dashboard')} className="text-text-secondary hover:text-white transition-colors p-1 -ml-1 cursor-pointer active:scale-95">
+                    <button onClick={() => onNavigate('dashboard')} aria-label="Back to dashboard" className="text-text-secondary hover:text-white transition-colors p-1 -ml-1 cursor-pointer active:scale-95">
                         <ArrowLeft className="w-6 h-6" />
                     </button>
                     <div className="flex items-center gap-2">
@@ -310,7 +246,14 @@ export default function ChapterView({
             </header>
 
             <div className="p-4 md:p-8 max-w-5xl mx-auto w-full flex-1">
-                {/* Back Button outside Hero - Removed because nav bar already has back button */}
+                <button
+                    type="button"
+                    onClick={() => onNavigate('dashboard')}
+                    className="hidden md:inline-flex items-center gap-2 mb-6 px-4 py-2.5 rounded-xl border border-border-subtle bg-bg-surface text-text-secondary font-bold hover:text-white hover:border-brand-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary transition-colors"
+                >
+                    <ArrowLeft className="w-5 h-5" aria-hidden="true" />
+                    <span>Back to Dashboard</span>
+                </button>
 
                 {/* Subject Hero Section */}
                 {currentSubjectDetails && (
@@ -341,13 +284,12 @@ export default function ChapterView({
                             </div>
                             <div className="grid grid-cols-2 md:flex md:flex-row gap-2 sm:gap-3 md:gap-4 w-full">
                                 <div className="bg-black/20 backdrop-blur-sm border border-white/5 rounded-xl px-2 py-3 md:px-5 md:py-4 flex-1 min-w-0 text-center">
-                                    <div className="text-white font-black text-xl sm:text-2xl md:text-3xl leading-none mb-1.5">{availableModules.length}</div>
-                                    <div className="text-[10px] sm:text-xs font-semibold tracking-wider text-text-secondary uppercase">Total Modules</div>
+                                    <div className="text-white font-black text-xl sm:text-2xl md:text-3xl leading-none mb-1.5">{flatChapters.length}</div>
+                                    <div className="text-[10px] sm:text-xs font-semibold tracking-wider text-text-secondary uppercase">Total Chapters</div>
                                 </div>
                                 <div className="bg-black/20 backdrop-blur-sm border border-white/5 rounded-xl px-2 py-3 md:px-5 md:py-4 flex-1 min-w-0 text-center relative overflow-hidden group/accuracy">
-                                <div className="absolute inset-y-0 left-0 bg-gradient-to-r from-brand-primary/20 to-orange-500/20 border-r-2 border-orange-500/50 transition-all duration-1000" style={{ width: `${Math.round(currentSubjectDetails?.progress || 0)}%` }}></div>
-                                    <div className="text-brand-primary font-black text-xl sm:text-2xl md:text-3xl leading-none mb-1.5 relative z-10">{Math.round(currentSubjectDetails?.progress || 0)}%</div>
-                                    <div className="text-[10px] sm:text-xs font-semibold tracking-wider text-text-secondary uppercase relative z-10">Subject Mastery</div>
+                                    <div className="text-brand-primary font-black text-lg sm:text-xl leading-none mb-1.5 relative z-10">{recentAccuracyPercentage(currentSubjectDetails?.accuracy)}</div>
+                                    <div className="text-[10px] sm:text-xs font-semibold tracking-wider text-text-secondary uppercase relative z-10">Recent Accuracy</div>
                                 </div>
                                 <div className="col-span-2 md:col-span-1 bg-black/20 backdrop-blur-sm border border-white/5 rounded-xl px-2 py-3 md:px-5 md:py-4 flex-1 min-w-0 text-center">
                                     <div className="text-white font-black text-xl sm:text-2xl md:text-3xl leading-none mb-1.5">{user?.xp || 0}</div>
@@ -459,7 +401,7 @@ export default function ChapterView({
                                             <div className="flex flex-row items-start justify-between w-full gap-2">
                                                 <div className="flex-1 min-w-0 pr-2 sm:pr-4">
                                                     <div className="flex items-start sm:items-center gap-2 sm:gap-3 mb-1">
-                                                        <div className={`shrink-0 w-6 h-6 sm:w-8 sm:h-8 mt-0.5 sm:mt-0 rounded-md sm:rounded-lg font-black flex items-center justify-center text-xs sm:text-sm border shadow-inner ${chapter.status === 'proficient'
+                                                        <div className={`shrink-0 w-6 h-6 sm:w-8 sm:h-8 mt-0.5 sm:mt-0 rounded-md sm:rounded-lg font-black flex items-center justify-center text-xs sm:text-sm border shadow-inner ${chapter.confirmed_proficiency === 'proficient' || chapter.confirmed_proficiency === 'advanced'
                                                                 ? 'bg-semantic-success/10 text-semantic-success border-semantic-success/30'
                                                                 : 'bg-brand-primary/10 text-brand-primary border-brand-primary/30'
                                                             }`}>
@@ -468,7 +410,7 @@ export default function ChapterView({
                                                         <h4 className="font-black text-base sm:text-lg text-white group-hover:text-brand-primary transition-colors leading-tight break-words">
                                                             {chapter.title}
                                                         </h4>
-                                                        {chapter.status === 'proficient' && <Medal className="w-4 h-4 sm:w-5 sm:h-5 text-semantic-success fill-semantic-success shrink-0 mt-0.5 sm:mt-0" />}
+                                                        {(chapter.confirmed_proficiency === 'proficient' || chapter.confirmed_proficiency === 'advanced') && <Medal className="w-4 h-4 sm:w-5 sm:h-5 text-semantic-success fill-semantic-success shrink-0 mt-0.5 sm:mt-0" />}
                                                     </div>
                                                     {secondaryLangCode && chapter.title_translations && (chapter.title_translations[secondaryLangCode] || chapter.title_translations.hi) && (
                                                         <span className="text-xs sm:text-sm font-bold text-text-secondary mt-0.5 block pl-8 sm:pl-11">
@@ -487,37 +429,21 @@ export default function ChapterView({
                                             </div>
                                             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-2 pt-3 border-t border-white/5">
                                                 {(() => {
-                                                    const acc = chapter.accuracy || 0;
-                                                    let variant: 'active' | 'info' | 'default' = 'default';
-                                                    let struggleMessage = "Not Started";
-                                                    
-                                                    if (chapter.status === 'proficient' || acc >= 70) {
-                                                        variant = 'active';
-                                                        struggleMessage = "Mastered";
-                                                    } else if (chapter.attempts && chapter.attempts > 0 && acc < 70) {
-                                                        variant = 'info';
-                                                        struggleMessage = "Keep Improving";
-                                                    }
-                                                    
+                                                    const proficiency = chapter.confirmed_proficiency;
+                                                    const variant = proficiency === 'proficient' || proficiency === 'advanced' ? 'active' : 'default';
+                                                    const label = proficiency
+                                                        ? proficiency.replaceAll('_', ' ').replace(/\b\w/g, letter => letter.toUpperCase())
+                                                        : 'Not evaluated';
                                                     return (
-                                                        <Badge variant={variant as any} className="!text-[10px]">
-                                                            {struggleMessage}
+                                                        <Badge variant={variant} className="!text-[10px]">
+                                                            {label}
                                                         </Badge>
                                                     );
                                                 })()}
                                                 <div className="flex items-center gap-3 text-xs font-semibold text-text-secondary uppercase tracking-wider ml-auto">
-                                                    <span>Mastery: {chapter.status === 'calibrating' ? (
-                                                        <span className="text-brand-primary animate-pulse">Calibrating</span>
-                                                    ) : (
-                                                        <span className={
-                                                            (chapter.accuracy || 0) >= 70 ? 'text-semantic-success' :
-                                                                (chapter.accuracy || 0) >= 40 ? 'text-brand-primary' :
-                                                                    ((chapter.accuracy || 0) === 0 && (chapter.attempts || 0) === 0) ? 'text-text-secondary' :
-                                                                        'text-semantic-error'
-                                                        }>{Math.round(chapter.accuracy || 0)}%</span>
-                                                    )}</span>
+                                                    <span>Recent accuracy: <span className="text-brand-primary">{recentAccuracyPercentage(chapter.accuracy_summary)}</span></span>
                                                     <span>•</span>
-                                                    <span>Attempts: {chapter.attempts || 0}</span>
+                                                    <span>Plays: {chapter.completed_topic_practices ?? 0}</span>
                                                 </div>
                                             </div>
                                         </Card>

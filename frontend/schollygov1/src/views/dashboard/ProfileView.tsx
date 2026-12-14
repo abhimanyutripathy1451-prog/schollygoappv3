@@ -1,31 +1,50 @@
+import { onlineFetch } from '../../config/api';
 import React, { useState, useEffect, useRef } from 'react';
-import { User, Phone, GraduationCap, Edit2, Shield, Lock, Trophy, Zap, ShieldCheck, Check, ArrowRight, ArrowLeft, Stars, Copy } from 'lucide-react';
+import { User, Phone, GraduationCap, Edit2, Shield, Trophy, Zap, ShieldCheck, Check, ArrowRight, ArrowLeft, Stars, Copy } from 'lucide-react';
 import { getRankTitle } from '../../utils/gamification';
 import { useAuthStore } from '../../stores/auth';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
+import { PinInput } from '../../components/ui/PinInput';
 import { Badge } from '../../components/ui/Badge';
 import { AvatarContainer } from '../../components/ui/AvatarContainer';
 import { MidnightSkeleton } from '../../components/ui/MidnightSkeleton';
-import { RecoveryModal } from '../../components/ui/RecoveryModal';
+import { isMobileNumber } from '../../utils/authForms';
+import { AccountSecurity } from './AccountSecurity';
+import { useDeferUpdate } from '../../components/ui/PwaUpdates';
 
 interface ProfileViewProps {
     apiBase: string;
     onNavigate?: (route: string) => void;
+    isSigningOut: boolean;
+    onSignOut: () => void;
+    onPinChanged: (username: string) => void;
 }
 
-export default function ProfileView({ apiBase, onNavigate }: ProfileViewProps) {
-    const { user: authUser, updateUser } = useAuthStore();
+export default function ProfileView({ apiBase, onNavigate, isSigningOut, onSignOut, onPinChanged }: ProfileViewProps) {
+    const { user: authUser, updateUser, authenticatedFetch } = useAuthStore();
     const [profile, setProfile] = useState<any>(null);
     const [isLoading, setIsLoading] = useState(true);
     
     // Edit Mode State
     const [isEditing, setIsEditing] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
+    const savePending = useRef(false);
+    const [emailError, setEmailError] = useState('');
     const [errorMsg, setErrorMsg] = useState('');
     const [successMsg, setSuccessMsg] = useState('');
+    const [isEditingMobile, setIsEditingMobile] = useState(false);
+    const [isSavingMobile, setIsSavingMobile] = useState(false);
+    useDeferUpdate(isEditing || isEditingMobile || isSaving || isSavingMobile);
+    const [newMobile, setNewMobile] = useState('');
+    const [currentPin, setCurrentPin] = useState('');
+    const [mobileError, setMobileError] = useState('');
+    const [mobileSaved, setMobileSaved] = useState(false);
+    const [mobileAvailability, setMobileAvailability] = useState<{ value: string; status: 'available' | 'taken' | 'unavailable' | 'limited' } | null>(null);
+    const availability = mobileAvailability?.value === newMobile ? mobileAvailability.status : null;
+    const checkingMobile = isEditingMobile && isMobileNumber(newMobile) && newMobile !== profile?.mobile && !availability;
     
     // Focus Management Ref
     const fullNameInputRef = useRef<HTMLInputElement>(null);
@@ -33,11 +52,9 @@ export default function ProfileView({ apiBase, onNavigate }: ProfileViewProps) {
     // Form state
     const [formData, setFormData] = useState({
         name: '',
-        mobile: '',
-        curriculum_code: '',
-        grade: '',
         school: '',
         avatarSeed: '',
+        email: '',
     });
 
     // Step Wizard State
@@ -45,61 +62,84 @@ export default function ProfileView({ apiBase, onNavigate }: ProfileViewProps) {
     const shouldReduceMotion = useReducedMotion();
     
     const stepMotion = shouldReduceMotion
-        ? { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 }, transition: { duration: 0.15 } }
+        ? { initial: { opacity: 0 }, animate: { opacity: 1 }, transition: { duration: 0.15 } }
         : { initial: { opacity: 0, x: 30 }, animate: { opacity: 1, x: 0 }, exit: { opacity: 0, x: -30 }, transition: { type: 'spring' as const, stiffness: 300, damping: 25 } };
 
-    // Passkey modal state (now using RecoveryModal)
-    const [showForgotPasskey, setShowForgotPasskey] = useState(false);
-    
     // Copy state
     const [copied, setCopied] = useState(false);
 
     useEffect(() => {
+        const controller = new AbortController();
         const fetchProfile = async () => {
-            if (!authUser?.id) return;
             try {
-                const response = await fetch(`${apiBase}/auth/profile/${authUser.id}`);
+                const response = await authenticatedFetch(`${apiBase}/auth/profile`, { signal: controller.signal });
                 if (!response.ok) throw new Error("Failed to load profile");
                 const data = await response.json();
+                if (controller.signal.aborted) return;
+                if (!data?.id || data.id !== authUser?.id) throw new Error('Invalid profile response');
                 setProfile(data);
                 setFormData({
                     name: data.full_name || '',
-                    mobile: data.mobile || '',
-                    curriculum_code: data.curriculum_code || '',
-                    grade: data.grade || '',
                     school: data.school_name || '',
                     avatarSeed: data.avatar_seed || '',
+                    email: data.email || '',
                 });
-            } catch (err: any) {
-                console.error(err.message || 'Error loading profile data.');
+            } catch {
+                if (controller.signal.aborted) return;
                 setErrorMsg('Unable to connect to the server. Some details may be unavailable.');
                 // graceful degraded state
                 const degradedProfile = {
-                   full_name: authUser.fullName || '',
-                   username: authUser.username || '',
-                   curriculum_code: authUser.curriculum_code || '',
-                   grade: authUser.grade || '',
-                   avatar_seed: authUser.avatar || '',
-                   total_xp: authUser.xp || 0
+                   full_name: authUser?.fullName || '',
+                   username: authUser?.username || '',
+                   curriculum_code: authUser?.curriculum_code || '',
+                   grade: authUser?.grade || '',
+                   avatar_seed: authUser?.avatar || '',
+                   avatar_url: authUser?.avatar_url || '',
+                   total_xp: authUser?.xp || 0,
+                   mobile: authUser?.mobile || ''
                 };
                 setProfile(degradedProfile);
                 setFormData({
                     name: degradedProfile.full_name,
-                    mobile: '',
-                    curriculum_code: degradedProfile.curriculum_code,
-                    grade: degradedProfile.grade,
                     school: '',
                     avatarSeed: degradedProfile.avatar_seed,
+                    email: '',
                 });
             } finally {
-                setIsLoading(false);
+                if (!controller.signal.aborted) setIsLoading(false);
             }
         };
 
-        fetchProfile();
-    }, [authUser, apiBase]);
+        void fetchProfile();
+        return () => controller.abort();
+    }, [authUser?.id, apiBase, authenticatedFetch]);
+
+    useEffect(() => {
+        if (!isEditingMobile || !isMobileNumber(newMobile) || newMobile === profile?.mobile) return;
+        const controller = new AbortController();
+        const timer = window.setTimeout(async () => {
+            try {
+                const response = await onlineFetch(`${apiBase}/auth/check-mobile?mobile=${encodeURIComponent(newMobile)}`, {
+                    cache: 'no-store',
+                    signal: controller.signal
+                });
+                const data = response.ok ? await response.json() : null;
+                if (controller.signal.aborted) return;
+                const status = response.status === 429 ? 'limited'
+                    : data?.available === true ? 'available' : data?.available === false ? 'taken' : 'unavailable';
+                setMobileAvailability({ value: newMobile, status });
+            } catch {
+                if (!controller.signal.aborted) setMobileAvailability({ value: newMobile, status: 'unavailable' });
+            }
+        }, 400);
+        return () => {
+            controller.abort();
+            window.clearTimeout(timer);
+        };
+    }, [apiBase, isEditingMobile, newMobile, profile?.mobile]);
 
     const handleEditToggle = () => {
+        setEmailError('');
         const newEditState = !isEditing;
         setIsEditing(newEditState);
         if (newEditState) {
@@ -112,51 +152,153 @@ export default function ProfileView({ apiBase, onNavigate }: ProfileViewProps) {
             // Reset form data on cancel
             setFormData({
                 name: profile.full_name || '',
-                mobile: profile.mobile || '',
-                curriculum_code: profile.curriculum_code || '',
-                grade: profile.grade || '',
                 school: profile.school_name || '',
                 avatarSeed: profile.avatar_seed || '',
+                email: profile.email || '',
             });
             setErrorMsg('');
         }
     };
 
     const handleSave = async () => {
-        if (!authUser?.id) return;
+        if (savePending.current || !authUser || profile?.id !== authUser.id) return;
+        const changes: Record<string, string | null> = {};
+        const name = formData.name.trim();
+        const school = formData.school.trim();
+        const email = formData.email.trim();
+        if (name !== (profile.full_name || '')) changes.full_name = name;
+        if (school !== (profile.school_name || '')) changes.school_name = school || null;
+        if (formData.avatarSeed !== (profile.avatar_seed || '')) changes.avatar_seed = formData.avatarSeed || null;
+        if (email !== (profile.email || '')) changes.email = email || null;
+        if (Object.keys(changes).length === 0) {
+            setIsEditing(false);
+            setErrorMsg('');
+            return;
+        }
+        if ('full_name' in changes && (name.length < 3 || name.length > 100)) { setErrorMsg('Full name must be 3–100 characters.'); return; }
+        if ('school_name' in changes && school.length > 150) { setErrorMsg('School name must be at most 150 characters.'); return; }
+        if ('avatar_seed' in changes && formData.avatarSeed.length > 255) { setErrorMsg('Avatar value is too long.'); return; }
+        if ('email' in changes && email && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) { setEmailError('Enter a valid email address.'); return; }
+        savePending.current = true;
+        setEmailError('');
         setIsSaving(true);
         setErrorMsg('');
         setSuccessMsg('');
 
         try {
-            const response = await fetch(`${apiBase}/auth/profile/${authUser.id}`, {
-                method: 'PUT',
+            const response = await authenticatedFetch(`${apiBase}/auth/profile`, {
+                method: 'PATCH',
                 headers: {
                     'Content-Type': 'application/json'
                 },
-                body: JSON.stringify(formData)
+                body: JSON.stringify(changes)
             });
 
             if (!response.ok) {
-                const data = await response.json();
-                throw new Error(data.detail || "Failed to update profile");
+                setErrorMsg(response.status === 403 ? 'You do not have permission to edit this profile.'
+                    : response.status === 422 ? 'Check the profile details and try again.'
+                    : response.status === 429 ? 'Too many attempts. Wait before trying again.'
+                    : 'Could not update your profile. Please try again.');
+                return;
             }
 
-            const data = await response.json();
-            setProfile(data.user);
+            const result = await response.json().catch(() => null);
+            const data = result?.user;
+            if (data?.id !== authUser.id || Object.entries(changes).some(([field, value]) =>
+                field === 'avatar_seed' ? typeof data.avatar_url !== 'string' : data[field] !== value)) {
+                setErrorMsg('Could not confirm the update. Reload your profile before trying again.');
+                return;
+            }
+            setProfile(data);
+            setFormData({
+                name: data.full_name || '',
+                school: data.school_name || '',
+                avatarSeed: data.avatar_seed || '',
+                email: data.email || '',
+            });
             updateUser({
-                fullName: data.user.full_name,
-                avatar: data.user.avatar_seed,
-                curriculum_code: data.user.curriculum_code,
-                grade: data.user.grade
+                ...(data.full_name !== undefined ? { fullName: data.full_name } : {}),
+                ...(data.avatar_seed !== undefined ? { avatar: data.avatar_seed } : {}),
+                ...(data.avatar_url !== undefined ? { avatar_url: data.avatar_url } : {}),
+                ...(data.curriculum_code !== undefined ? { curriculum_code: data.curriculum_code } : {}),
+                ...(data.grade !== undefined ? { grade: data.grade } : {})
             });
             setIsEditing(false);
             setSuccessMsg('Awesome! Your profile is updated! 🌟');
             setTimeout(() => setSuccessMsg(''), 3000);
-        } catch (err: any) {
-            setErrorMsg(err.message || 'Error updating profile');
+        } catch {
+            setErrorMsg('Could not confirm the update. Check your connection and reload your profile before retrying.');
         } finally {
+            savePending.current = false;
             setIsSaving(false);
+        }
+    };
+
+    const closeMobileEditor = () => {
+        setIsEditingMobile(false);
+        setNewMobile('');
+        setMobileAvailability(null);
+        setCurrentPin('');
+        setMobileError('');
+    };
+
+    const saveMobile = async (event: React.FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        if (savePending.current || !authUser || profile?.id !== authUser.id) return;
+        if (!isMobileNumber(newMobile)) {
+            setMobileError('Enter 10 digits starting with 6, 7, 8, or 9.');
+            return;
+        }
+        if (newMobile === profile.mobile) {
+            setMobileError('Enter a different mobile number.');
+            return;
+        }
+        if (checkingMobile) {
+            setMobileError('Wait for the mobile availability check to finish.');
+            return;
+        }
+        if (availability === 'taken') {
+            setMobileError('That mobile number is already registered.');
+            return;
+        }
+        if (!/^[0-9]{6}$/.test(currentPin)) {
+            setMobileError('Enter your current six-digit PIN.');
+            return;
+        }
+
+        savePending.current = true;
+        setIsSavingMobile(true);
+        setMobileError('');
+        try {
+            const response = await authenticatedFetch(`${apiBase}/auth/profile`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ mobile: newMobile, current_pin: currentPin })
+            }, true);
+            if (!response.ok) {
+                setMobileError(response.status === 409 ? 'That mobile number is already registered.'
+                    : response.status === 401 ? 'Check your current PIN and try again.'
+                    : response.status === 403 ? 'You do not have permission to change this mobile number.'
+                    : response.status === 422 ? 'Check the mobile number and current PIN.'
+                    : response.status === 429 ? 'Too many attempts. Wait before trying again.'
+                    : 'Could not confirm the mobile change. Reload your profile before retrying.');
+                return;
+            }
+            const result = await response.json().catch(() => null);
+            if (result?.user?.id !== authUser.id || result.user.mobile !== newMobile) {
+                setMobileError('Could not confirm the mobile change. Reload your profile before retrying.');
+                return;
+            }
+            setProfile(result.user);
+            updateUser({ mobile: result.user.mobile });
+            setMobileSaved(true);
+            closeMobileEditor();
+        } catch {
+            setMobileError('Could not confirm the mobile change. Check your connection and reload your profile before retrying.');
+        } finally {
+            savePending.current = false;
+            setCurrentPin('');
+            setIsSavingMobile(false);
         }
     };
 
@@ -226,7 +368,7 @@ export default function ProfileView({ apiBase, onNavigate }: ProfileViewProps) {
                             onClick={() => {
                                 if (isEditing) {
                                     const randomSeed = Math.random().toString(36).substring(7);
-                                    setFormData({ ...formData, avatarSeed: `https://api.dicebear.com/9.x/fun-emoji/svg?seed=${randomSeed}` });
+                                    setFormData({ ...formData, avatarSeed: randomSeed });
                                 }
                             }}
                             className={`relative rounded-full focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-primary ${isEditing ? 'cursor-pointer hover:opacity-80' : 'cursor-default'}`}
@@ -234,7 +376,7 @@ export default function ProfileView({ apiBase, onNavigate }: ProfileViewProps) {
                         >
                             <AvatarContainer 
                                 size="lg"
-                                src={(isEditing ? formData.avatarSeed : profile.avatar_seed) || `https://api.dicebear.com/9.x/fun-emoji/svg?seed=${profile.username}`} 
+                                src={profile.avatar_url || authUser?.avatar_url || undefined}
                                 alt={profile.username}
                             />
                             {isEditing && (
@@ -243,23 +385,26 @@ export default function ProfileView({ apiBase, onNavigate }: ProfileViewProps) {
                                 </div>
                             )}
                         </button>
+                        {isEditing && formData.avatarSeed !== (profile.avatar_seed || '') && (
+                            <p className="text-xs text-text-secondary">Avatar will update after you save.</p>
+                        )}
                         
                         <div className="flex-1 text-center sm:text-left">
                             <h2 className="text-2xl font-black text-brand-primary tracking-tight mb-1">@{profile.username}</h2>
                             <p className="text-sm font-medium text-text-secondary mb-4">{profile.full_name}</p>
                             
                             <div className="flex flex-wrap items-center justify-center sm:justify-start gap-3">
-                                <Badge variant="rank" className="flex items-center gap-1">
+                                {(profile.level || profile.computed_level) && <Badge variant="rank" className="flex items-center gap-1">
                                     <Trophy className="w-3 h-3" />
-                                    {getRankTitle(profile.level || profile.computed_level || 1)}
-                                </Badge>
-                                <Badge variant="primary" className="flex items-center gap-1">
+                                    {getRankTitle(profile.level || profile.computed_level)}
+                                </Badge>}
+                                {typeof profile.total_xp === 'number' && <Badge variant="primary" className="flex items-center gap-1">
                                     <Zap className="w-3 h-3" />
                                     {profile.total_xp} XP
-                                </Badge>
-                                <Badge variant="milestone" className="flex items-center gap-1">
+                                </Badge>}
+                                {profile.roll_number && <Badge variant="milestone" className="flex items-center gap-1">
                                     ID: {profile.roll_number}
-                                </Badge>
+                                </Badge>}
                             </div>
                         </div>
                     </div>
@@ -267,7 +412,7 @@ export default function ProfileView({ apiBase, onNavigate }: ProfileViewProps) {
             </motion.div>
 
             {/* Prominent Referral Code */}
-            <motion.div
+            {profile.referral_code && <motion.div
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 className="bg-brand-primary/10 border-2 border-brand-primary/30 rounded-2xl p-6 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-[0_0_20px_rgba(250,204,21,0.08)]"
@@ -281,7 +426,7 @@ export default function ProfileView({ apiBase, onNavigate }: ProfileViewProps) {
                 <div className="flex items-center gap-2 w-full sm:w-auto mt-4 sm:mt-0">
                     <div className="bg-bg-app border-2 border-brand-primary/50 text-brand-primary rounded-xl px-6 py-3 font-mono font-black text-xl tracking-widest shadow-inner relative overflow-hidden group select-all cursor-text flex-1 text-center sm:text-left">
                         <div className="absolute inset-0 bg-brand-primary/10 translate-y-full group-hover:translate-y-0 transition-transform"></div>
-                        <span className="relative z-10">{profile.referral_code || 'N/A'}</span>
+                        <span className="relative z-10">{profile.referral_code}</span>
                     </div>
                     {profile.referral_code && (
                         <Button 
@@ -297,7 +442,7 @@ export default function ProfileView({ apiBase, onNavigate }: ProfileViewProps) {
                         </Button>
                     )}
                 </div>
-            </motion.div>
+            </motion.div>}
 
             {/* Step Wizard Container */}
             <Card variant="default" className="p-0 overflow-hidden flex flex-col min-h-[400px]">
@@ -312,8 +457,8 @@ export default function ProfileView({ apiBase, onNavigate }: ProfileViewProps) {
                         <div>
                             <h2 className="text-xl font-black text-text-primary tracking-wide">
                                 {currentStep === 1 && "Academic Info"}
-                                {currentStep === 2 && "Guardian Details"}
-                                {currentStep === 3 && "Identity & Security"}
+                                {currentStep === 2 && "Contact Details"}
+                                {currentStep === 3 && "Account & Security"}
                             </h2>
                             <p className="text-sm font-semibold text-text-secondary">
                                 Step {currentStep} of 3
@@ -344,21 +489,21 @@ export default function ProfileView({ apiBase, onNavigate }: ProfileViewProps) {
                                     />
                                 </div>
 
-                                <Input 
+                                {(profile.curriculum_name || profile.curriculum_code) && <Input
                                     label="Curriculum"
                                     icon={<Stars className="w-4 h-4" />}
                                     value={profile.curriculum_name || profile.curriculum_code}
                                     disabled={true}
                                     readOnly
-                                />
+                                />}
 
-                                <Input 
+                                {profile.grade && <Input
                                     label="Grade"
                                     icon={<Trophy className="w-4 h-4" />}
                                     value={`Class ${profile.grade}`}
                                     disabled={true}
                                     readOnly
-                                />
+                                />}
 
                                 <div className="md:col-span-2">
                                     <Input 
@@ -370,65 +515,86 @@ export default function ProfileView({ apiBase, onNavigate }: ProfileViewProps) {
                                         placeholder="Where do you study?"
                                     />
                                 </div>
+                                <div className="md:col-span-2">
+                                    <Input
+                                        label="Email (Optional)"
+                                        type="email"
+                                        value={isEditing ? formData.email : (profile.email || '')}
+                                        onChange={event => {
+                                            setFormData({ ...formData, email: event.target.value });
+                                            setEmailError('');
+                                        }}
+                                        errorText={isEditing ? emailError : undefined}
+                                        disabled={!isEditing}
+                                        placeholder="Your email address"
+                                    />
+                                </div>
                             </motion.div>
                         )}
 
                         {currentStep === 2 && (
                             <motion.div key="step2" {...stepMotion} className="space-y-6">
                                 <Input 
-                                    label="Parent's Full Name"
-                                    icon={<User className="w-4 h-4" />}
-                                    value={profile.parent_name || 'N/A'}
-                                    disabled={true}
-                                    readOnly
-                                />
-                                <Input 
                                     label="Registered Mobile Number"
                                     icon={<Phone className="w-4 h-4" />}
-                                    value={isEditing ? formData.mobile : profile.mobile}
-                                    onChange={(e) => setFormData({...formData, mobile: e.target.value})}
-                                    disabled={!isEditing}
+                                    value={profile.mobile || ''}
+                                    disabled={true}
+                                    readOnly
                                     placeholder="Mobile number"
-                                    helperText="Some details are locked for security purposes."
+                                    helperText="Your registered contact number."
                                 />
+                                {mobileSaved && <p role="status" className="text-sm text-semantic-success">Mobile number updated.</p>}
+                                {isEditingMobile ? (
+                                    <form onSubmit={saveMobile} className="space-y-4" noValidate>
+                                        <Input id="newProfileMobile" label="New mobile number" type="tel" inputMode="numeric"
+                                            autoComplete="tel-national" required disabled={isSavingMobile}
+                                            helperText="Enter 10 digits without +91." value={newMobile}
+                                            errorText={availability === 'taken' ? 'That mobile number is already registered.'
+                                                : newMobile && !isMobileNumber(newMobile) ? 'Enter 10 digits starting with 6, 7, 8, or 9.' : undefined}
+                                            onChange={event => {
+                                                setNewMobile(event.target.value);
+                                                setMobileAvailability(null);
+                                                setMobileError('');
+                                            }} />
+                                        <div role="status" className="text-sm text-text-secondary">
+                                            {checkingMobile ? 'Checking mobile availability…'
+                                                : availability === 'available' ? 'Mobile number is available.'
+                                                : availability === 'limited' ? 'The availability check is rate-limited. The server will check when you save.'
+                                                : availability === 'unavailable' ? 'Availability could not be checked. The server will check when you save.' : ''}
+                                        </div>
+                                        <PinInput id="profileMobilePin" label="Current PIN" required disabled={isSavingMobile}
+                                            value={currentPin} onChange={value => {
+                                                setCurrentPin(value);
+                                                setMobileError('');
+                                            }} />
+                                        {mobileError && <p role="alert" className="text-sm text-semantic-error">{mobileError}</p>}
+                                        <div className="flex flex-wrap gap-2">
+                                            <Button type="submit" isLoading={isSavingMobile} disabled={checkingMobile || availability === 'taken'}>Save Mobile Number</Button>
+                                            <Button type="button" variant="secondary" disabled={isSavingMobile} onClick={closeMobileEditor}>Cancel</Button>
+                                        </div>
+                                    </form>
+                                ) : (
+                                    <Button type="button" variant="secondary" disabled={isEditing} onClick={() => {
+                                        setMobileSaved(false);
+                                        setIsEditingMobile(true);
+                                    }}>Change Mobile Number</Button>
+                                )}
                             </motion.div>
                         )}
 
                         {currentStep === 3 && (
                             <motion.div key="step3" {...stepMotion} className="space-y-6">
                                 <Input 
-                                    label="Username (ID)"
+                                    label="Username"
                                     icon={<span className="font-black text-xs text-text-muted">@</span>}
                                     value={profile.username}
                                     disabled={true}
                                     readOnly
-                                    helperText="Username cannot be changed after registration."
+                                    helperText="Your permanent sign-in identifier."
                                 />
 
-                                <div className="relative">
-                                    <Input 
-                                        label="Account Passkey"
-                                        icon={<Lock className="w-4 h-4" />}
-                                        type="password"
-                                        value="••••"
-                                        disabled={true}
-                                        readOnly
-                                    />
-                                    {/* Reset Passkey Trigger */}
-                                    <button 
-                                        onClick={(e) => {
-                                            e.preventDefault();
-                                            setShowForgotPasskey(true);
-                                        }} 
-                                        className="absolute right-0 top-0 text-[10px] font-bold text-brand-primary hover:underline uppercase tracking-widest cursor-pointer mt-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary rounded"
-                                    >
-                                        Reset Passkey
-                                    </button>
-                                </div>
-                                
-                                <p className="text-xs text-text-muted font-medium mt-4">
-                                    Your Referral Key has been moved to the top of your profile for easier sharing!
-                                </p>
+                                <AccountSecurity apiBase={apiBase} username={profile.username || authUser?.username || ''}
+                                    isSigningOut={isSigningOut} onSignOut={onSignOut} onPinChanged={onPinChanged} />
                             </motion.div>
                         )}
                     </AnimatePresence>
@@ -439,7 +605,8 @@ export default function ProfileView({ apiBase, onNavigate }: ProfileViewProps) {
                     {currentStep > 1 && (
                         <button
                             type="button"
-                            onClick={() => setCurrentStep(prev => prev - 1)}
+                            disabled={isSavingMobile}
+                            onClick={() => { closeMobileEditor(); setCurrentStep(prev => prev - 1); }}
                             className="flex items-center gap-2 text-text-secondary hover:text-text-primary transition-colors cursor-pointer font-bold text-sm rounded-md px-2 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/60 focus-visible:ring-offset-1 focus-visible:ring-offset-bg-surface"
                         >
                             <ArrowLeft className="w-4 h-4" />
@@ -451,7 +618,8 @@ export default function ProfileView({ apiBase, onNavigate }: ProfileViewProps) {
                         <Button
                             variant="primary"
                             size="sm"
-                            onClick={() => setCurrentStep(prev => prev + 1)}
+                            disabled={isSavingMobile}
+                            onClick={() => { closeMobileEditor(); setCurrentStep(prev => prev + 1); }}
                             className={currentStep === 1 ? 'w-full' : 'ml-auto'}
                         >
                             CONTINUE <ArrowRight className="w-4 h-4 ml-2" />
@@ -466,6 +634,7 @@ export default function ProfileView({ apiBase, onNavigate }: ProfileViewProps) {
                     <Button 
                         variant="primary"
                         onClick={handleEditToggle}
+                        disabled={isEditingMobile}
                     >
                         <Edit2 className="w-4 h-4 mr-2" /> Edit Profile
                     </Button>
@@ -477,11 +646,9 @@ export default function ProfileView({ apiBase, onNavigate }: ProfileViewProps) {
                                 setIsEditing(false);
                                 setFormData({
                                     name: profile.full_name || '',
-                                    mobile: profile.mobile || '',
-                                    curriculum_code: profile.curriculum_code || '',
-                                    grade: profile.grade || '',
                                     school: profile.school_name || '',
                                     avatarSeed: profile.avatar_seed || '',
+                                    email: profile.email || '',
                                 });
                                 setErrorMsg('');
                             }}
@@ -503,13 +670,6 @@ export default function ProfileView({ apiBase, onNavigate }: ProfileViewProps) {
                 )}
             </div>
 
-            {/* PIN Recovery / Reset Modal from Auth Flow */}
-            <RecoveryModal 
-                isOpen={showForgotPasskey} 
-                onClose={() => setShowForgotPasskey(false)} 
-                mobile={profile.mobile}
-                apiBase={apiBase} 
-            />
 
         </div>
         </div>

@@ -1,309 +1,164 @@
-import React, { useState } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
-import { X, ShieldAlert, Key, MessageSquare, Unlock, Check, Loader2, AlertCircle } from 'lucide-react';
-import { Card } from './Card';
+import { onlineFetch } from '../../config/api';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button } from './Button';
 import { Input } from './Input';
-import { OtpInput } from './OtpInput';
+import { PinInput } from './PinInput';
+import { RecoveryCodeDisplay } from './RecoveryCodeDisplay';
+import { useAuthStore } from '../../stores/auth';
+import { normalizeUsername } from '../../utils/authForms';
+import { validatePin } from '../../utils/pin';
 
 interface RecoveryModalProps {
-  isOpen: boolean;
-  onClose: () => void;
-  mobile?: string;
-  vaultQuestion?: string;
-  apiBase?: string;
+    apiBase: string;
+    initialUsername: string;
+    onClose: () => void;
+    onReturnToLogin: (username: string, confirmed?: boolean) => void;
 }
 
-type RecoveryState = 'select_method' | 'vault_challenge' | 'admin_fallback' | 'new_pin_setup' | 'success';
+export function RecoveryModal({ apiBase, initialUsername, onClose, onReturnToLogin }: RecoveryModalProps) {
+    const { logout } = useAuthStore();
+    const dialog = useRef<HTMLDialogElement>(null);
+    const resultTitle = useRef<HTMLHeadingElement>(null);
+    const [username, setUsername] = useState(initialUsername);
+    const [code, setCode] = useState('');
+    const [pin, setPin] = useState('');
+    const [confirmation, setConfirmation] = useState('');
+    const [busy, setBusy] = useState(false);
+    const submitting = useRef(false);
+    const [error, setError] = useState('');
+    const [incomplete, setIncomplete] = useState(false);
+    const [result, setResult] = useState<{ username: string; code: string } | null>(null);
 
-export const RecoveryModal: React.FC<RecoveryModalProps> = ({ 
-  isOpen, 
-  onClose, 
-  mobile = '0000000000',
-  vaultQuestion = 'What is your dream superpower?',
-  apiBase = import.meta.env.VITE_API_URL || ''
-}) => {
-  const [currentState, setCurrentState] = useState<RecoveryState>('select_method');
-  const [vaultAnswer, setVaultAnswer] = useState('');
-  
-  const [newPasskey, setNewPasskey] = useState('');
-  const [confirmPasskey, setConfirmPasskey] = useState('');
-  
-  const [isLoading, setIsLoading] = useState(false);
-  const [errorMsg, setErrorMsg] = useState('');
+    useEffect(() => {
+        const node = dialog.current;
+        node?.showModal();
+        return () => node?.close();
+    }, []);
 
-  const handleClose = () => {
-    setTimeout(() => {
-      setCurrentState('select_method');
-      setVaultAnswer('');
-      setNewPasskey('');
-      setConfirmPasskey('');
-      setErrorMsg('');
-    }, 300);
-    onClose();
-  };
+    useEffect(() => {
+        if (result) resultTitle.current?.focus();
+    }, [result]);
 
-  const verifyVaultAnswer = async () => {
-    if (!vaultAnswer.trim()) {
-      setErrorMsg("Please enter your answer.");
-      return;
-    }
-    
-    setIsLoading(true);
-    setErrorMsg('');
-    
-    try {
-      const res = await fetch(`${apiBase}/auth/verify-vault`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mobile, vaultAnswer })
-      });
-      
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setCurrentState('new_pin_setup');
-      } else {
-        setErrorMsg(data.detail || "Incorrect answer. Please try again.");
-      }
-    } catch (err) {
-      setErrorMsg("Network error. Please try again.");
-    } finally {
-      setIsLoading(false);
-    }
-  };
+    const resetPin = async (event: FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        if (submitting.current || result || incomplete) return;
+        const normalizedUsername = normalizeUsername(username);
+        const recoveryCode = code;
+        const pinError = validatePin(pin);
+        if (!normalizedUsername) { setError('Enter your username.'); return; }
+        if (!recoveryCode.trim()) { setError('Enter your recovery code.'); return; }
+        if (pinError) { setError(pinError); return; }
+        if (pin !== confirmation) { setError('Confirm your PIN by entering the same six digits.'); return; }
 
-  const resetPasskey = async () => {
-    if (newPasskey.length !== 4) {
-      setErrorMsg("Passkey must be 4 digits.");
-      return;
-    }
-    if (newPasskey !== confirmPasskey) {
-      setErrorMsg("Passkeys do not match.");
-      return;
-    }
-    
-    setIsLoading(true);
-    setErrorMsg('');
-    
-    try {
-      const res = await fetch(`${apiBase}/auth/reset-passkey`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mobile, vaultAnswer, newPasskey })
-      });
-      
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setCurrentState('success');
-      } else {
-        setErrorMsg(data.detail || "Failed to reset passkey.");
-      }
-    } catch (err) {
-      setErrorMsg("Network error. Please try again.");
-    } finally {
-      setIsLoading(false);
-    }
-  };
+        submitting.current = true;
+        setBusy(true);
+        setError('');
+        try {
+            const response = await onlineFetch(`${apiBase}/auth/reset-pin`, {
+                method: 'POST',
+                cache: 'no-store',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    username: normalizedUsername,
+                    recovery_code: recoveryCode,
+                    new_pin: pin,
+                    confirm_pin: confirmation
+                })
+            });
+            if (!response.ok) {
+                if (response.status === 429) {
+                    setError('Too many reset attempts. Wait before trying again.');
+                } else if (response.status >= 500) {
+                    setError('PIN reset is temporarily unavailable. Please try again.');
+                } else {
+                    setError('Could not reset your PIN. Check your username, recovery code, and new PIN.');
+                }
+                return;
+            }
 
-  if (!isOpen) return null;
+            const data = await response.json().catch(() => null);
+            logout();
+            setCode('');
+            setPin('');
+            setConfirmation('');
+            if (data?.login_required !== true || data.username !== normalizedUsername
+                || typeof data.recovery_code !== 'string' || !data.recovery_code.trim()) {
+                setIncomplete(true);
+                return;
+            }
+            setResult({ username: data.username, code: data.recovery_code });
+        } catch {
+            setError('Connection interrupted. If your PIN changed, sign in using your new PIN. Check whether your new PIN works before trying another reset.');
+        } finally {
+            submitting.current = false;
+            setBusy(false);
+        }
+    };
 
-  return (
-    <AnimatePresence>
-      <motion.div 
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
-      >
-        <motion.div 
-          initial={{ y: 20, opacity: 0 }}
-          animate={{ y: 0, opacity: 1 }}
-          exit={{ y: 20, opacity: 0 }}
-          className="w-full max-w-md relative"
-        >
-          {errorMsg && (
-            <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} className="mb-4 bg-semantic-error/5 border-l-4 border-semantic-error/50 p-4 rounded-r-xl flex items-center gap-3 w-full">
-              <AlertCircle className="w-5 h-5 text-semantic-error flex-shrink-0" />
-              <p className="text-sm font-medium text-semantic-error">{errorMsg}</p>
-            </motion.div>
-          )}
+    const continueToLogin = () => {
+        if (!result) return;
+        setResult(null);
+        onReturnToLogin(result.username);
+    };
 
-          {currentState === 'select_method' && (
-            <Card variant="default" className="text-center p-8 relative">
-              <button aria-label="Close" onClick={handleClose} className="absolute top-4 right-4 text-text-muted hover:text-text-primary cursor-pointer active:scale-95">
-                <X className="w-6 h-6" />
-              </button>
-              
-              <div className="w-16 h-16 bg-bg-surface-elevated border border-border-subtle rounded-2xl flex items-center justify-center mx-auto mb-4">
-                <Unlock className="w-8 h-8 text-text-primary" />
-              </div>
-              
-              <h2 className="text-xl font-black text-text-primary mb-2">Forgot Your PIN?</h2>
-              <p className="text-text-secondary text-sm font-semibold mb-8">
-                How do you want to unlock your account?
-              </p>
-              
-              <div className="flex flex-col gap-3">
-                <Button variant="secondary" onClick={() => { setErrorMsg(''); setCurrentState('vault_challenge'); }} fullWidth className="justify-start px-6">
-                  <Key className="w-5 h-5 mr-3 text-brand-primary" /> Open Secret Vault
-                </Button>
-                <Button variant="secondary" onClick={() => { setErrorMsg(''); setCurrentState('admin_fallback'); }} fullWidth className="justify-start px-6">
-                  <ShieldAlert className="w-5 h-5 mr-3 text-semantic-error" /> Contact Admin
-                </Button>
-              </div>
-            </Card>
-          )}
+    const updatePin = (value: string, setValue: (value: string) => void) => {
+        setValue(value);
+        setError('');
+    };
 
-          {currentState === 'vault_challenge' && (
-            <Card variant="gamified" className="text-center p-8 relative">
-              <button aria-label="Close" onClick={handleClose} className="absolute top-4 right-4 text-text-muted hover:text-text-primary cursor-pointer active:scale-95 relative z-20">
-                <X className="w-6 h-6" />
-              </button>
-
-              <div className="absolute inset-0 bg-gradient-to-br from-brand-primary/10 to-transparent opacity-50 z-0"></div>
-              
-              <div className="relative z-10 flex flex-col items-center">
-                <div className="w-16 h-16 bg-brand-primary/10 border border-brand-primary/30 rounded-2xl flex items-center justify-center mx-auto mb-4">
-                  <Key className="w-8 h-8 text-brand-primary" />
-                </div>
-                
-                <h2 className="text-xl font-black text-text-primary mb-6">The Secret Vault</h2>
-                
-                <div className="w-full space-y-4 text-left">
-                  <Input 
-                    id="vault-question"
-                    label="Secret Question"
-                    value={vaultQuestion}
-                    disabled
-                    readOnly
-                  />
-                  
-                  <Input 
-                    id="vault-answer"
-                    label="Your Answer"
-                    value={vaultAnswer}
-                    onChange={(e) => setVaultAnswer(e.target.value)}
-                    placeholder="Enter your secret answer..."
-                  />
-                  
-                  <Button 
-                    variant="primary" 
-                    fullWidth 
-                    className="mt-2"
-                    onClick={verifyVaultAnswer}
-                    isLoading={isLoading}
-                  >
-                    VERIFY
-                  </Button>
-
-                  <button 
-                    onClick={() => { setErrorMsg(''); setCurrentState('select_method'); }}
-                    className="w-full text-center text-xs font-bold text-text-secondary hover:text-text-primary transition-colors mt-4 cursor-pointer"
-                  >
-                    Try another way
-                  </button>
-                </div>
-              </div>
-            </Card>
-          )}
-
-          {currentState === 'new_pin_setup' && (
-            <Card variant="gamified" className="text-center p-8 relative">
-              <button aria-label="Close" onClick={handleClose} className="absolute top-4 right-4 text-text-muted hover:text-text-primary cursor-pointer active:scale-95 relative z-20">
-                <X className="w-6 h-6" />
-              </button>
-
-              <div className="absolute inset-0 bg-gradient-to-br from-brand-primary/10 to-transparent opacity-50 z-0"></div>
-              
-              <div className="relative z-10 flex flex-col items-center">
-                <div className="w-16 h-16 bg-brand-primary/10 border border-brand-primary/30 rounded-2xl flex items-center justify-center mx-auto mb-4">
-                  <Unlock className="w-8 h-8 text-brand-primary" />
-                </div>
-                
-                <h2 className="text-xl font-black text-text-primary mb-2">Vault Unlocked!</h2>
-                <p className="text-text-secondary text-sm font-semibold mb-6">
-                  Choose a new 4-digit PIN for your account.
-                </p>
-                
-                <div className="w-full space-y-4 text-left">
-                  <div>
-                    <label className="text-xs font-semibold text-text-secondary uppercase tracking-wider mb-2 block">New Passkey</label>
-                    <OtpInput value={newPasskey} onChange={setNewPasskey} />
-                  </div>
-
-                  <div>
-                    <label className="text-xs font-semibold text-text-secondary uppercase tracking-wider mb-2 block">Confirm Passkey</label>
-                    <OtpInput value={confirmPasskey} onChange={setConfirmPasskey} />
-                  </div>
-                  
-                  <Button 
-                    variant="primary" 
-                    fullWidth 
-                    className="mt-4"
-                    onClick={resetPasskey}
-                    isLoading={isLoading}
-                    disabled={newPasskey.length !== 4 || confirmPasskey.length !== 4}
-                  >
-                    RESET PIN
-                  </Button>
-                </div>
-              </div>
-            </Card>
-          )}
-
-          {currentState === 'success' && (
-            <Card variant="gamified" className="text-center p-8 relative">
-              <div className="absolute inset-0 bg-gradient-to-br from-[#00FFA3]/10 to-transparent opacity-50 z-0"></div>
-              
-              <div className="relative z-10 flex flex-col items-center">
-                <div className="w-20 h-20 bg-[#00FFA3]/10 border border-[#00FFA3]/30 rounded-full flex items-center justify-center mx-auto mb-6 shadow-[0_0_30px_rgba(0,255,163,0.2)]">
-                  <Check className="w-10 h-10 text-[#00FFA3]" />
-                </div>
-                
-                <h2 className="text-3xl font-black text-text-primary mb-2 tracking-tight">Success!</h2>
-                <p className="text-text-secondary text-sm mb-8 font-semibold">
-                  Your new PIN has been set successfully.
-                </p>
-                
-                <Button variant="primary" fullWidth onClick={handleClose}>
-                  RETURN TO LOGIN
-                </Button>
-              </div>
-            </Card>
-          )}
-
-          {currentState === 'admin_fallback' && (
-            <Card variant="default" className="text-center p-8 relative">
-              <button aria-label="Close" onClick={handleClose} className="absolute top-4 right-4 text-text-muted hover:text-text-primary cursor-pointer active:scale-95">
-                <X className="w-6 h-6" />
-              </button>
-
-              <div className="w-16 h-16 bg-semantic-error/10 border border-semantic-error/30 rounded-2xl flex items-center justify-center mx-auto mb-4">
-                <ShieldAlert className="w-8 h-8 text-semantic-error" />
-              </div>
-              
-              <h2 className="text-xl font-black text-text-primary mb-4">Contact Admin</h2>
-              
-              <p className="text-text-secondary text-sm font-semibold leading-relaxed mb-8">
-                No problem! Just send a WhatsApp message to <strong className="text-brand-primary">7338401222</strong> for a PIN reset. Once we reset it, you can choose a new one.
-              </p>
-              
-              <div className="space-y-3">
-                <Button variant="primary" fullWidth onClick={handleClose}>
-                  Return to Login
-                </Button>
-                <button 
-                  onClick={() => { setErrorMsg(''); setCurrentState('select_method'); }}
-                  className="w-full text-center text-xs font-bold text-text-secondary hover:text-text-primary transition-colors cursor-pointer"
-                >
-                  Try another way
-                </button>
-              </div>
-            </Card>
-          )}
-
-        </motion.div>
-      </motion.div>
-    </AnimatePresence>
-  );
-};
+    return (
+        <dialog ref={dialog} aria-labelledby="pinRecoveryTitle" onCancel={event => {
+            event.preventDefault();
+            if (!submitting.current && !result) onClose();
+        }} className="m-auto max-h-[90dvh] w-11/12 max-w-lg overflow-y-auto rounded-2xl border border-border-subtle bg-bg-surface p-5 text-text-primary backdrop:bg-black/70 sm:p-7">
+            {incomplete ? (
+                <>
+                    <h2 id="pinRecoveryTitle" className="mb-2 text-2xl font-black">Could not confirm PIN reset</h2>
+                    <p role="alert" className="mb-5 text-sm text-text-secondary">The response did not include a usable replacement code. If your new PIN works, sign in and generate a recovery code from your profile.</p>
+                    <Button type="button" onClick={() => onReturnToLogin(normalizeUsername(username), false)}>Go to Login</Button>
+                </>
+            ) : result ? (
+                <>
+                    <h2 id="pinRecoveryTitle" ref={resultTitle} tabIndex={-1} className="mb-2 text-2xl font-black">PIN reset</h2>
+                    <p className="mb-5 text-sm text-text-secondary">Sign in with your new PIN.</p>
+                    <RecoveryCodeDisplay username={result.username} recoveryCode={result.code} isReplacementCode
+                        continueLabel="Continue to Login" onContinue={continueToLogin} />
+                </>
+            ) : (
+                <>
+                    <h2 id="pinRecoveryTitle" className="mb-5 text-2xl font-black">Reset your PIN</h2>
+                    <form onSubmit={resetPin} className="space-y-4" noValidate>
+                        <Input id="recoveryUsername" label="Username" value={username} autoComplete="username"
+                            autoCapitalize="none" spellCheck={false} disabled={busy} required
+                            onChange={event => { setUsername(event.target.value); setError(''); }} />
+                        <Input id="recoveryCode" label="Recovery code" type="password" value={code}
+                            autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={busy} required
+                            onChange={event => { setCode(event.target.value); setError(''); }}
+                            onPaste={event => {
+                                const pasted = event.clipboardData.getData('text');
+                                const match = pasted.match(/^Recovery code:[ \t]*(.+)$/im);
+                                if (match) {
+                                    event.preventDefault();
+                                    setCode(match[1]);
+                                    setError('');
+                                }
+                            }} />
+                        <PinInput id="recoveryPin" label="New six-digit PIN" value={pin} autoComplete="new-password"
+                            disabled={busy} required onChange={value => updatePin(value, setPin)} />
+                        <PinInput id="recoveryConfirmation" label="Confirm PIN" value={confirmation} autoComplete="new-password"
+                            disabled={busy} required onChange={value => updatePin(value, setConfirmation)} />
+                        {error && <p role="alert" className="text-sm text-semantic-error">{error}</p>}
+                        <div className="flex flex-wrap gap-2">
+                            <Button type="submit" isLoading={busy}>Reset PIN</Button>
+                            <Button type="button" variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
+                        </div>
+                    </form>
+                    <details className="mt-5 text-sm text-text-secondary">
+                        <summary className="cursor-pointer font-semibold">Lost your recovery code?</summary>
+                        <p className="mt-2">A forgotten PIN can only be reset with your current recovery code. Personal details, your mobile number, and email cannot be used to recover access.</p>
+                    </details>
+                </>
+            )}
+        </dialog>
+    );
+}

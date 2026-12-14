@@ -1,3 +1,4 @@
+import { API_BASE } from '../../config/api';
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { BarChart3, Target, CheckCircle2, Award, Zap, ArrowLeft, Loader2, AlertTriangle, Crosshair, TrendingUp, Clock, ChevronDown, ChevronUp, Timer, RotateCcw, Star, Trophy } from 'lucide-react';
@@ -32,8 +33,8 @@ interface AnalyticsViewProps {
     onNavigate: (route: string) => void;
 }
 
-export default function AnalyticsView({ apiBase = import.meta.env.VITE_API_URL || '', onNavigate }: AnalyticsViewProps) {
-    const { user } = useAuthStore();
+export default function AnalyticsView({ apiBase = API_BASE, onNavigate }: AnalyticsViewProps) {
+    const { user, authenticatedFetch } = useAuthStore();
     const [subjects, setSubjects] = useState<SubjectProgress[]>([]);
     const [allChapters, setAllChapters] = useState<Chapter[]>([]);
     const [topicAnalytics, setTopicAnalytics] = useState<any[]>([]);
@@ -68,11 +69,10 @@ export default function AnalyticsView({ apiBase = import.meta.env.VITE_API_URL |
             setFetchError(null);
 
             try {
-                const token = localStorage.getItem('token') || localStorage.getItem('access_token') || sessionStorage.getItem('token') || sessionStorage.getItem('access_token') || '';
                 
                 // 1. Fetch Subjects
                 const subUrl = `${apiBase}/curriculum/subjects?curriculum_code=${encodeURIComponent(user.curriculum_code)}`;
-                const subRes = await fetch(subUrl, { headers: { 'Authorization': `Bearer ${token}` } });
+                const subRes = await authenticatedFetch(subUrl);
                 
                 if (!subRes.ok) throw new Error('Failed to fetch subjects');
                 const rawSubjects: any[] = await subRes.json();
@@ -88,7 +88,7 @@ export default function AnalyticsView({ apiBase = import.meta.env.VITE_API_URL |
                 // 2. Fetch Chapters for all subjects
                 const chaptersPromises = subjectsData.map(async (subj) => {
                     const chapterUrl = `${apiBase}/curriculum/subjects/${subj.subject_code}/chapters`;
-                    const chapRes = await fetch(chapterUrl, { headers: { 'Authorization': `Bearer ${token}` } });
+                    const chapRes = await authenticatedFetch(chapterUrl);
                     if (chapRes.ok) {
                         const rawChapData: any[] = await chapRes.json();
                         const chapData: Chapter[] = rawChapData.map(c => {
@@ -107,30 +107,30 @@ export default function AnalyticsView({ apiBase = import.meta.env.VITE_API_URL |
                 // 3. Fetch Topic Analytics
                 try {
                     const topicUrl = `${apiBase}/quiz/analytics/topics`;
-                    const topicRes = await fetch(topicUrl, { headers: { 'Authorization': `Bearer ${token}` } });
+                    const topicRes = await authenticatedFetch(topicUrl);
                     if (topicRes.ok) {
                         const topicData = await topicRes.json();
                         setTopicAnalytics(topicData);
                     }
                 } catch (e) {
-                    console.error("Topic fetch error", e);
+                    console.error('Request failed in AnalyticsView');
                 }
 
                 // 4. Fetch ERR Analytics
                 try {
                     const errUrl = `${apiBase}/quiz/analytics/err`;
-                    const errRes = await fetch(errUrl, { headers: { 'Authorization': `Bearer ${token}` } });
+                    const errRes = await authenticatedFetch(errUrl);
                     if (errRes.ok) {
                         const errData = await errRes.json();
                         setErrAnalytics(errData);
                     }
                 } catch (e) {
-                    console.error("ERR fetch error", e);
+                    console.error('Request failed in AnalyticsView');
                 }
 
             } catch (err: any) {
                 setFetchError(err.message || 'Unable to load your analytics right now.');
-                console.error(err);
+                console.error('Request failed in AnalyticsView');
             } finally {
                 setIsLoading(false);
             }

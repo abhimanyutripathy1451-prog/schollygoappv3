@@ -1,10 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { X, Smartphone, Download } from 'lucide-react';
+import { useDeferUpdate } from './PwaUpdates';
 
 export default function PWAInstallBanner() {
     const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
     const [isVisible, setIsVisible] = useState(false);
     const [isIos, setIsIos] = useState(false);
+    useDeferUpdate(isVisible);
 
     useEffect(() => {
         // Detect iOS
@@ -24,7 +26,7 @@ export default function PWAInstallBanner() {
             }
         }
 
-        // Check if the prompt was already captured by index.html script (Android/Desktop)
+        // Check if the prompt was already captured by the app entry point (Android/Desktop)
         if ((window as any).deferredPrompt) {
             setDeferredPrompt((window as any).deferredPrompt);
             setIsVisible(true);

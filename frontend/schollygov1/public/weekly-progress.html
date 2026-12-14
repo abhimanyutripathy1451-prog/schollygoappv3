@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080c14">
+  <title>Weekly Progress · SchollyGo</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <style>
+    :root { color-scheme: dark; font-family: Inter, system-ui, sans-serif; background:#080c14; color:#f8fafc; }
+    * { box-sizing:border-box; }
+    body { margin:0; min-width:320px; background:radial-gradient(circle at 85% 0%,#18233b 0,transparent 35%),#080c14; }
+    a { color:inherit; }
+    .shell { width:min(1120px,100%); margin:auto; padding:24px clamp(16px,4vw,44px) 72px; }
+    .topbar { display:flex; justify-content:space-between; align-items:center; gap:16px; margin-bottom:34px; }
+    .brand { display:flex; align-items:center; gap:11px; font-weight:900; letter-spacing:-.04em; font-size:20px; }
+    .brand-mark { width:36px; height:36px; display:grid; place-items:center; background:#facc15; color:#080c14; border-radius:11px; font-size:21px; }
+    .sample { border:1px solid #775e18; color:#facc15; border-radius:999px; padding:8px 12px; font-size:11px; font-weight:800; letter-spacing:.12em; text-transform:uppercase; }
+    .hero { border:1px solid #57491c; border-radius:28px; padding:clamp(24px,4vw,42px); background:linear-gradient(130deg,#172030,#111827 65%,#282316); box-shadow:0 22px 70px #0005; }
+    .eyebrow { margin:0 0 12px; color:#facc15; text-transform:uppercase; font-size:11px; font-weight:900; letter-spacing:.16em; }
+    h1 { margin:0; font-size:clamp(30px,5vw,52px); line-height:1.08; letter-spacing:-.06em; }
+    .hero p:last-child { color:#aebcd0; line-height:1.6; max-width:670px; margin:16px 0 0; }
+    .hero-meta { display:flex; flex-wrap:wrap; gap:8px; margin-top:22px; }
+    .chip { border:1px solid #344053; background:#111827b8; border-radius:999px; padding:8px 12px; font-size:12px; color:#cbd5e1; font-weight:700; }
+    section { margin-top:32px; }
+    .section-title { display:flex; justify-content:space-between; align-items:end; gap:16px; margin-bottom:15px; }
+    .section-title h2 { margin:0; font-size:21px; letter-spacing:-.035em; }
+    .section-title p { margin:0; color:#94a3b8; font-size:13px; }
+    .metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+    .metric { padding:20px; border:1px solid #263246; background:#111827; border-radius:20px; min-width:0; }
+    .metric strong { display:block; font-size:clamp(24px,3vw,32px); letter-spacing:-.05em; }
+    .metric strong.yellow { color:#facc15; }
+    .metric span { display:block; margin-top:8px; color:#aebcd0; font-size:12px; font-weight:700; line-height:1.35; }
+    .note { margin:12px 0 0; color:#94a3b8; font-size:12px; line-height:1.5; }
+    .grid { display:grid; grid-template-columns:minmax(0,1.45fr) minmax(245px,.7fr); gap:16px; }
+    .panel { border:1px solid #263246; background:#111827; border-radius:22px; padding:22px; min-width:0; }
+    .panel h3 { margin:0 0 14px; font-size:17px; letter-spacing:-.03em; }
+    .panel p { color:#aebcd0; line-height:1.6; font-size:14px; margin:0; }
+    .callout { border-left:3px solid #facc15; padding:4px 0 4px 14px; }
+    .callout strong { display:block; margin-bottom:7px; }
+    .next-list { margin:0; padding-left:19px; color:#d8e1ec; font-size:13px; line-height:1.7; }
+    .next-list li + li { margin-top:7px; }
+    .module { margin-top:22px; color:#facc15; text-transform:uppercase; font-size:11px; font-weight:900; letter-spacing:.14em; }
+    .chapter { margin-top:12px; border:1px solid #263246; border-radius:22px; overflow:hidden; background:#111827; }
+    .chapter-head { padding:20px 22px; display:flex; justify-content:space-between; align-items:start; gap:20px; }
+    .chapter-head h3 { margin:0 0 8px; font-size:18px; letter-spacing:-.03em; }
+    .chapter-head p { margin:0; color:#94a3b8; font-size:13px; line-height:1.5; }
+    .stats { display:flex; flex-wrap:wrap; gap:8px; justify-content:flex-end; }
+    .stat { white-space:nowrap; border:1px solid #344053; color:#d8e1ec; background:#192435; padding:7px 10px; border-radius:9px; font-size:11px; font-weight:800; }
+    .stat.good { border-color:#166534; color:#86efac; }
+    .topic { border-top:1px solid #263246; padding:18px 22px; }
+    .topic-top { display:flex; justify-content:space-between; align-items:start; gap:12px; }
+    .topic h4 { margin:0; font-size:15px; }
+    .topic small { display:block; margin-top:5px; color:#94a3b8; line-height:1.4; }
+    .topic .stats { justify-content:flex-start; margin-top:13px; }
+    details { border-top:1px solid #263246; }
+    summary { cursor:pointer; list-style:none; padding:14px 22px; font-size:13px; font-weight:800; color:#facc15; display:flex; justify-content:space-between; align-items:center; }
+    summary::-webkit-details-marker { display:none; }
+    summary::after { content:'+'; font-size:20px; line-height:1; }
+    details[open] summary::after { content:'−'; }
+    .micro-list { padding:0 22px 20px; display:grid; gap:10px; }
+    .micro { border:1px solid #2a3649; background:#151f2e; border-radius:13px; padding:14px; }
+    .micro-head { display:flex; justify-content:space-between; align-items:center; gap:10px; }
+    .micro h5 { margin:0; font-size:13px; }
+    .objective { margin:10px 0 0; color:#cbd5e1; font-size:12px; line-height:1.55; }
+    .objective b { color:#facc15; }
+    .micro-foot { margin-top:10px; color:#94a3b8; font-size:11px; }
+    footer { margin-top:32px; border-top:1px solid #263246; padding-top:20px; color:#94a3b8; font-size:12px; line-height:1.6; }
+    @media(max-width:760px) { .metrics { grid-template-columns:repeat(2,minmax(0,1fr)); } .grid { grid-template-columns:1fr; } .chapter-head { flex-direction:column; } .chapter-head .stats { justify-content:flex-start; } }
+    @media(max-width:450px) { .shell { padding-top:16px; } .topbar { margin-bottom:22px; } .brand { font-size:17px; } .sample { font-size:9px; } .section-title { align-items:start; flex-direction:column; gap:5px; } .metric { padding:16px; } .topic-top { flex-direction:column; } }
+    @media print { :root { color-scheme:light; background:#fff; color:#111827; } body { background:#fff; color:#111827; } .shell { width:100%; padding:0; } .hero,.panel,.metric,.chapter,.micro { background:#fff; color:#111827; box-shadow:none; border-color:#cbd5e1; } .hero p:last-child,.panel p,.chapter-head p,.topic small,.objective,.note,footer { color:#475569; } .chip,.stat { color:#111827; background:#fff; border-color:#cbd5e1; } .eyebrow,.module,summary,.objective b { color:#92400e; } .chapter { break-inside:avoid; } details:not([open]) .micro-list { display:grid; } details:not([open]) summary::after { display:none; } }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">✦</span> SchollyGo</div>
+      <span class="sample">Sample report</span>
+    </header>
+
+    <main>
+      <div class="hero">
+        <p class="eyebrow">Your learning story · 6–12 December 2026</p>
+        <h1>Weekly Progress</h1>
+        <p>A clear look at what you practised, where you are building confidence, and what to explore next.</p>
+        <div class="hero-meta"><span class="chip">Student: Alex</span><span class="chip">CBSE Grade 5</span><span class="chip">English Grammar</span></div>
+      </div>
+
+      <section aria-labelledby="snapshot-heading">
+        <div class="section-title"><h2 id="snapshot-heading">This week at a glance</h2><p>English Grammar</p></div>
+        <div class="metrics">
+          <div class="metric"><strong class="yellow">2</strong><span>Topic practices completed</span></div>
+          <div class="metric"><strong>20</strong><span>Eligible answers recorded</span></div>
+          <div class="metric"><strong>50%</strong><span>Recent accuracy</span></div>
+          <div class="metric"><strong>1</strong><span>Chapter explored</span></div>
+        </div>
+        <p class="note">Recent accuracy uses the latest 20 eligible answers. A dash means there is not enough evidence yet.</p>
+      </section>
+
+      <section class="grid" aria-label="Weekly highlights and next steps">
+        <div class="panel"><h3>Your highlight</h3><div class="callout"><strong>You started building a foundation in sentences.</strong><p>You completed two practices in “Sentences and Word Order.” Your medium difficulty answers are stronger than your easy difficulty answers right now. Keep practising to build a steadier picture.</p></div></div>
+        <div class="panel"><h3>Try next</h3><ol class="next-list"><li>Revisit complete and unfinished sentences.</li><li>Explore “Subject and Predicate.”</li><li>Practise every concept to work toward the Chapter Quiz.</li></ol></div>
+      </section>
+
+      <section aria-labelledby="detail-heading">
+        <div class="section-title"><h2 id="detail-heading">Your learning, step by step</h2><p>Subject → chapter → concept → micro topic → objective</p></div>
+        <div class="module">Unit 1 · Sentences and Naming Words</div>
+        <article class="chapter">
+          <div class="chapter-head">
+            <div><h3>Sentences and Word Order</h3><p>Spot complete sentences, put words in order and recognise what each sentence does.</p></div>
+            <div class="stats"><span class="stat">2 plays</span><span class="stat">50% recent accuracy</span><span class="stat">Proficiency not evaluated</span></div>
+          </div>
+          <div class="topic">
+            <div class="topic-top"><div><h4>Concept 1 · Complete Sentences</h4><small>Learn to recognise an idea that says enough to stand on its own.</small></div><span class="stat good">Practised this week</span></div>
+            <div class="stats"><span class="stat">2 plays</span><span class="stat">20 eligible answers</span><span class="stat">50% recent accuracy</span></div>
+          </div>
+          <details open>
+            <summary>See micro topics and learning objectives</summary>
+            <div class="micro-list">
+              <div class="micro"><div class="micro-head"><h5>Complete or Unfinished</h5><span class="stat">Explored</span></div><p class="objective"><b>Learning objective:</b> Distinguish a complete sentence from a group of words that leaves its main idea unfinished.</p><div class="micro-foot">Evidence recorded · Objective proficiency awaiting evaluation</div></div>
+              <div class="micro"><div class="micro-head"><h5>Missing Sentence Parts</h5><span class="stat">Explored</span></div><p class="objective"><b>Learning objective:</b> Identify whether an unfinished statement is missing who or what it is about, or what it says about that subject.</p><div class="micro-foot">Evidence recorded · Objective proficiency awaiting evaluation</div></div>
+              <div class="micro"><div class="micro-head"><h5>Unfinished Openings</h5><span class="stat">Explored</span></div><p class="objective"><b>Learning objective:</b> Recognise that a group beginning with “because” or “when” may still be unfinished.</p><div class="micro-foot">Evidence recorded · Objective proficiency awaiting evaluation</div></div>
+              <div class="micro"><div class="micro-head"><h5>Completing an Idea</h5><span class="stat">Explored</span></div><p class="objective"><b>Learning objective:</b> Choose an ending that completes an unfinished idea and fits its intended meaning.</p><div class="micro-foot">Evidence recorded · Objective proficiency awaiting evaluation</div></div>
+            </div>
+          </details>
+          <div class="topic"><div class="topic-top"><div><h4>Concept 2 · Subject and Predicate</h4><small>Find who or what a sentence is about and what it says.</small></div><span class="stat">Not yet explored</span></div><div class="stats"><span class="stat">0 plays</span><span class="stat">Recent accuracy —</span></div></div>
+          <details><summary>See micro topics and learning objectives</summary><div class="micro-list"><div class="micro"><div class="micro-head"><h5>Who or What?</h5><span class="stat">No evidence yet</span></div><p class="objective"><b>Learning objective:</b> Identify the subject of a simple sentence.</p></div><div class="micro"><div class="micro-head"><h5>What Is Said?</h5><span class="stat">No evidence yet</span></div><p class="objective"><b>Learning objective:</b> Identify what a sentence says about its subject.</p></div></div></details>
+        </article>
+        <div class="module">Unit 2 · Verbs, Tenses and Agreement</div>
+        <article class="chapter"><div class="chapter-head"><div><h3>Verbs and Helping Verbs</h3><p>Find the main verb in a sentence and spot the words that help it.</p></div><div class="stats"><span class="stat">0 plays</span><span class="stat">Recent accuracy —</span><span class="stat">Not yet explored</span></div></div></article>
+      </section>
+    </main>
+    <footer>This is a visual sample with illustrative student details. It does not call the API or show a real student report. Proficiency and objective evidence will need the applicable syllabus configuration before they can be reported reliably.</footer>
+  </div>
+</body>
+</html>

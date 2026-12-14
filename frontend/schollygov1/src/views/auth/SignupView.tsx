@@ -1,12 +1,17 @@
+import { API_BASE, onlineFetch } from '../../config/api';
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
-import { useAuthStore } from '../../stores/auth';
 import { AuthLayout } from '../../components/layout/AuthLayout';
-import { OtpInput } from '../../components/ui/OtpInput';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
+import { PinInput } from '../../components/ui/PinInput';
 import { AvatarContainer } from '../../components/ui/AvatarContainer';
+import { RecoveryCodeDisplay } from '../../components/ui/RecoveryCodeDisplay';
+import { useAuthStore } from '../../stores/auth';
+import { isMobileNumber, normalizeUsername, hasSessionGrant, validateUsername } from '../../utils/authForms';
+import { signupRecoveryKey, hasPendingSignupRecovery, setPendingSignupRecovery } from '../../utils/signupRecovery';
+import { validatePin } from '../../utils/pin';
 import { 
     User as UserIcon, AlertCircle, ArrowRight, ArrowLeft, Loader2,
     BookOpen, Users, Shield, Check, RefreshCw
@@ -14,21 +19,20 @@ import {
 
 interface SignupViewProps {
     apiBase?: string;
-    onSignupSuccess: (mobile: string) => void;
-    onNavigate: (route: string) => void;
-    onToggleLogin: (mobile: string) => void;
+    onToggleLogin: (username?: string) => void;
+    onContinueToDashboard: () => void;
 }
 
-export default function SignupView({ apiBase = import.meta.env.VITE_API_URL || '', onSignupSuccess, onNavigate, onToggleLogin }: SignupViewProps) {
-    const { updateUser } = useAuthStore();
+export default function SignupView({ apiBase = API_BASE, onToggleLogin, onContinueToDashboard }: SignupViewProps) {
     const shouldReduceMotion = useReducedMotion();
+    const { user, startSession, fetchUser } = useAuthStore();
 
     // ── Reduced-motion-aware animation presets ─────────────────────────────
     // Spread {...stepMotion} on every step motion.div. When the user has
     // enabled "Reduce Motion" in their OS settings, all horizontal slides
     // are replaced with simple opacity crossfades (WCAG 2.3.3 / APCA).
     const stepMotion = shouldReduceMotion
-        ? { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 }, transition: { duration: 0.15 } }
+        ? { initial: { opacity: 0 }, animate: { opacity: 1 }, transition: { duration: 0.15 } }
         : { initial: { opacity: 0, x: 30 }, animate: { opacity: 1, x: 0 }, exit: { opacity: 0, x: -30 }, transition: { type: 'spring' as const, stiffness: 300, damping: 25 } };
 
     const successMotion = shouldReduceMotion
@@ -43,39 +47,63 @@ export default function SignupView({ apiBase = import.meta.env.VITE_API_URL || '
     const [userIdStatus, setUserIdStatus] = useState<'idle' | 'checking' | 'available' | 'taken' | 'error'>('idle');
     const [userIdSuggestions, setUserIdSuggestions] = useState<string[]>([]);
     const checkUserIdTimeout = useRef<NodeJS.Timeout | null>(null);
+    const usernameRequest = useRef<AbortController | null>(null);
+
+    useEffect(() => () => {
+        if (checkUserIdTimeout.current) clearTimeout(checkUserIdTimeout.current);
+        usernameRequest.current?.abort();
+    }, []);
 
     // --- Step 2: The Curriculum ---
     const [goalType, setGoalType] = useState<'school_board' | 'competitive_exam' | ''>('');
     const [selectedCurriculumCode, setSelectedCurriculumCode] = useState('');
     const [schoolName, setSchoolName] = useState('');
     
-    const [availableCurriculums, setAvailableCurriculums] = useState<{code: string, name: string, board: string, stream: string, medium: string, grade: string, type?: string}[]>([]);
+    const [availableCurriculums, setAvailableCurriculums] = useState<{code: string, name: string, board: string, grade: string, type?: string}[]>([]);
+    const [curriculumsLoading, setCurriculumsLoading] = useState(true);
+    const [curriculumsError, setCurriculumsError] = useState(false);
 
     useEffect(() => {
-        fetch(`${apiBase}/curriculum/curriculums`)
-            .then(res => res.json())
-            .then(data => {
-                if (Array.isArray(data)) setAvailableCurriculums(data);
-                else if (data.success) setAvailableCurriculums(data.data);
+        const controller = new AbortController();
+        setCurriculumsLoading(true);
+        onlineFetch(`${apiBase}/curriculums`, { signal: controller.signal, cache: 'no-store' })
+            .then(res => {
+                if (!res.ok) throw new Error('Failed to load curriculums');
+                return res.json();
             })
-            .catch(err => console.error("Failed to load curriculums:", err));
+            .then(data => {
+                if (!Array.isArray(data)) throw new Error('Unexpected curriculums response');
+                setAvailableCurriculums(data);
+                setCurriculumsError(false);
+            })
+            .catch(err => { if (err.name !== 'AbortError') setCurriculumsError(true); })
+            .finally(() => { if (!controller.signal.aborted) setCurriculumsLoading(false); });
+        return () => controller.abort();
     }, [apiBase]);
 
-    const filteredCurriculums = availableCurriculums.filter(c => !goalType || c.type === goalType);
+    const filteredCurriculums = availableCurriculums.filter(c => !goalType || (c.type ?? 'school_board') === goalType);
 
     // --- Step 3: The Vault ---
     const [fullName, setFullName] = useState('');
     const [mobile, setMobile] = useState('');
-    const [mobileStatus, setMobileStatus] = useState<'idle' | 'checking' | 'available' | 'taken'>('idle');
+    const [mobileStatus, setMobileStatus] = useState<'idle' | 'checking' | 'available' | 'taken' | 'error'>('idle');
     const checkMobileTimeout = useRef<NodeJS.Timeout | null>(null);
+    const mobileRequest = useRef<AbortController | null>(null);
     
-    const [passkey, setPasskey] = useState('');
-    const [vaultQuestion, setVaultQuestion] = useState('');
-    const [vaultAnswer, setVaultAnswer] = useState('');
+    const [pin, setPin] = useState('');
+    const [pinConfirmation, setPinConfirmation] = useState('');
     const [inviteCode, setInviteCode] = useState('');
     const [showInviteCode, setShowInviteCode] = useState(false);
-    const [inviteCodeStatus, setInviteCodeStatus] = useState<'idle' | 'checking' | 'valid' | 'invalid'>('idle');
+    const [inviteCodeStatus, setInviteCodeStatus] = useState<'idle' | 'checking' | 'valid' | 'invalid' | 'error'>('idle');
     const checkInviteCodeTimeout = useRef<NodeJS.Timeout | null>(null);
+    const inviteRequest = useRef<AbortController | null>(null);
+
+    useEffect(() => () => {
+        if (checkMobileTimeout.current) clearTimeout(checkMobileTimeout.current);
+        if (checkInviteCodeTimeout.current) clearTimeout(checkInviteCodeTimeout.current);
+        mobileRequest.current?.abort();
+        inviteRequest.current?.abort();
+    }, []);
 
     // ── Step 3 refs for auto-focus on validation error (Phase 4) ──────────
     const fullNameRef    = useRef<HTMLInputElement>(null);
@@ -83,92 +111,130 @@ export default function SignupView({ apiBase = import.meta.env.VITE_API_URL || '
 
     // ── Step 3 onBlur touched state (inline validation, not mid-keystroke) ─
     const [fullNameTouched,      setFullNameTouched]      = useState(false);
+    const [detailsSubmitted, setDetailsSubmitted] = useState(false);
     const [step3MobileTouched,   setStep3MobileTouched]   = useState(false);
 
     // --- Misc States ---
     const [errorMsg, setErrorMsg] = useState('');
     const [isLoading, setIsLoading] = useState(false);
+    const signupPending = useRef(false);
+    const recoveryMarker = useRef('');
+    const [registrationUncertain, setRegistrationUncertain] = useState(false);
     const [generatedRollNumber, setGeneratedRollNumber] = useState('');
+    const [recoveryCode, setRecoveryCode] = useState('');
+    const [recoveryCodeSaved, setRecoveryCodeSaved] = useState(false);
+    const [sessionError, setSessionError] = useState('');
+    const [canRetrySession, setCanRetrySession] = useState(false);
 
     // --- Input Handlers ---
-    const handleUserIdInput = (e: React.ChangeEvent<HTMLInputElement>) => {
-        const val = e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '');
+    const checkUserId = (input: string) => {
+        const val = normalizeUsername(input);
         setUserId(val);
         setUserIdStatus('idle');
         setErrorMsg('');
         
         if (checkUserIdTimeout.current) clearTimeout(checkUserIdTimeout.current);
+        usernameRequest.current?.abort();
+        setUserIdSuggestions([]);
         
-        if (val.length >= 3) {
+        if (!validateUsername(val)) {
             setUserIdStatus('checking');
             checkUserIdTimeout.current = setTimeout(() => {
-                fetch(`${apiBase}/auth/check-username?username=${val}`)
+                const controller = new AbortController();
+                usernameRequest.current = controller;
+                onlineFetch(`${apiBase}/auth/check-username?username=${encodeURIComponent(val)}`, { signal: controller.signal, cache: 'no-store' })
                     .then(res => {
                         if (!res.ok) throw new Error("API responded with an error");
                         return res.json();
                     })
                     .then(data => {
+                        if (controller.signal.aborted) return;
                         if (data.available === true) {
                             setUserIdStatus('available');
-                        } else {
+                        } else if (data.available === false) {
                             setUserIdStatus('taken');
-                            setUserIdSuggestions(data.suggestions || []);
+                            const suggestions = Array.isArray(data.suggestions)
+                                ? data.suggestions
+                                    .filter((item: unknown): item is string => typeof item === 'string')
+                                    .map(normalizeUsername)
+                                    .filter((item: string) => item !== val && !validateUsername(item))
+                                : [];
+                            setUserIdSuggestions([...new Set<string>(suggestions)].slice(0, 3));
+                        } else {
+                            throw new Error('Unexpected username availability response');
                         }
                     })
-                    .catch(err => {
-                        console.error("Error checking username:", err);
+                    .catch(() => {
+                        if (controller.signal.aborted) return;
                         setUserIdStatus('error');
-                        // Phase 1: user-friendly copy — never expose raw API / server messages
-                        setErrorMsg('Could not verify username right now. Please try again in a moment.');
                     });
             }, 500);
         }
     };
 
-    const handleMobileInput = (e: React.ChangeEvent<HTMLInputElement>) => {
-        const val = e.target.value.replace(/[^0-9]/g, '');
+    const usernameError = (userId && validateUsername(userId))
+        || (userIdStatus === 'taken' ? 'That username is taken. Please choose another.' : undefined)
+        || (userIdStatus === 'error' ? 'Could not check username availability. Please try again.' : undefined);
+
+    const handleUserIdInput = (e: React.ChangeEvent<HTMLInputElement>) => checkUserId(e.target.value);
+
+    const checkMobile = (input: string) => {
+        const val = input.replace(/[^0-9]/g, '').slice(0, 10);
         setMobile(val);
         setMobileStatus('idle');
+        setErrorMsg('');
 
         if (checkMobileTimeout.current) clearTimeout(checkMobileTimeout.current);
+        mobileRequest.current?.abort();
 
-        if (val.length === 10) {
+        if (isMobileNumber(val)) {
             setMobileStatus('checking');
             checkMobileTimeout.current = setTimeout(() => {
-                fetch(`${apiBase}/auth/check-mobile?mobile=${val}`)
-                    .then(res => res.json())
+                const controller = new AbortController();
+                mobileRequest.current = controller;
+                onlineFetch(`${apiBase}/auth/check-mobile?mobile=${encodeURIComponent(val)}`, { signal: controller.signal, cache: 'no-store' })
+                    .then(res => { if (!res.ok) throw new Error('Mobile check failed'); return res.json(); })
                     .then(data => {
-                        if (data.available) {
+                        if (controller.signal.aborted) return;
+                        if (data.available === true) {
                             setMobileStatus('available');
+                        } else if (data.available === false) {
+                            setMobileStatus('taken');
                         } else {
-                            setMobileStatus('taken'); // Sibling constraint - soft warning
+                            throw new Error('Unexpected mobile availability response');
                         }
                     })
-                    .catch(() => setMobileStatus('idle'));
+                    .catch(() => { if (!controller.signal.aborted) setMobileStatus('error'); });
             }, 500);
         }
     };
 
     const handleInviteCodeInput = (e: React.ChangeEvent<HTMLInputElement>) => {
-        const val = e.target.value.toUpperCase();
+        const val = e.target.value.trim().toUpperCase();
         setInviteCode(val);
         setInviteCodeStatus('idle');
         
         if (checkInviteCodeTimeout.current) clearTimeout(checkInviteCodeTimeout.current);
+        inviteRequest.current?.abort();
         
         if (val.length >= 3) {
             setInviteCodeStatus('checking');
             checkInviteCodeTimeout.current = setTimeout(() => {
-                fetch(`${apiBase}/auth/check-invite-code?code=${val}`)
-                    .then(res => res.json())
+                const controller = new AbortController();
+                inviteRequest.current = controller;
+                onlineFetch(`${apiBase}/auth/check-invite-code?code=${encodeURIComponent(val)}`, { signal: controller.signal, cache: 'no-store' })
+                    .then(res => { if (!res.ok) throw new Error('Invite code check failed'); return res.json(); })
                     .then(data => {
-                        if (data.valid) {
+                        if (controller.signal.aborted) return;
+                        if (data.valid === true && data.type === 'student') {
                             setInviteCodeStatus('valid');
-                        } else {
+                        } else if (data.valid === false || data.valid === true) {
                             setInviteCodeStatus('invalid');
+                        } else {
+                            throw new Error('Unexpected invite code response');
                         }
                     })
-                    .catch(() => setInviteCodeStatus('idle'));
+                    .catch(() => { if (!controller.signal.aborted) setInviteCodeStatus('error'); });
             }, 500);
         } else if (val.length === 0) {
              setInviteCodeStatus('idle');
@@ -177,24 +243,27 @@ export default function SignupView({ apiBase = import.meta.env.VITE_API_URL || '
 
     const validateStep = (currentStep: number) => {
         if (currentStep === 1) {
-            if (userId.length < 3) return "Username must be at least 3 characters.";
+            const validationError = validateUsername(userId);
+            if (validationError) return validationError;
             if (userIdStatus === 'checking') return "Still checking username availability... please wait.";
-            if (userIdStatus === 'error') return "Network error while checking username. Please try again.";
             if (userIdStatus === 'taken') return "That username is taken. Please choose another.";
-            if (userIdStatus !== 'available') return "Please choose a valid and available username.";
         }
         if (currentStep === 2) {
             if (!goalType) return "Please tell us what you are preparing for.";
-            if (!selectedCurriculumCode) return "Please select a curriculum.";
+            if (curriculumsLoading) return "Curriculums are still loading. Please wait.";
+            if (curriculumsError) return "Could not load curriculums. Please try again later.";
+            if (!availableCurriculums.some(c => c.code === selectedCurriculumCode && (c.type ?? 'school_board') === goalType)) return "Please select a curriculum.";
         }
         if (currentStep === 3) {
-            if (!fullName || fullName.length < 3) return "Please enter your full name.";
-            if (!mobile || mobile.length !== 10) return "Please enter a valid 10-digit mobile number.";
-            if (passkey.length !== 4) return "Please enter a 4-digit passkey.";
-            if (!vaultQuestion) return "Please select a vault question.";
-            if (!vaultAnswer || vaultAnswer.trim().length === 0) return "Please enter a vault answer.";
-            if (inviteCode && inviteCodeStatus === 'invalid') return "Please enter a valid Invite Code or leave it blank.";
-            // Explicitly allowing mobileStatus === 'taken' (Sibling constraint)
+            if (!fullName.trim() || fullName.trim().length < 3 || fullName.trim().length > 100) return "Please enter your full name (3–100 characters).";
+            if (!isMobileNumber(mobile)) return "Enter 10 digits starting with 6, 7, 8, or 9.";
+            if (mobileStatus === 'checking') return "Still checking the mobile number. Please wait.";
+            if (mobileStatus === 'taken') return "This mobile number is already registered.";
+            const pinError = validatePin(pin);
+            if (pinError) return pinError;
+            if (pinConfirmation.length !== 6) return 'Enter all six digits to confirm your PIN.';
+            if (pinConfirmation !== pin) return 'PINs do not match.';
+            if (inviteCode && (inviteCode.length < 3 || inviteCodeStatus === 'invalid' || inviteCodeStatus === 'checking')) return "Please enter a valid student invite code or leave it blank.";
         }
         return null;
     };
@@ -209,60 +278,130 @@ export default function SignupView({ apiBase = import.meta.env.VITE_API_URL || '
         setStep(step + 1);
     };
 
+    const loadSignupSession = async (load: () => Promise<boolean>) => {
+        setSessionError('');
+        try {
+            if (await load()) return;
+        } catch {
+            // Registration succeeded, so retry session validation without resubmitting signup.
+        }
+        setSessionError('Your account was created, but we could not load your session.');
+    };
+
+    const retrySession = async () => {
+        setIsLoading(true);
+        await loadSignupSession(fetchUser);
+        setIsLoading(false);
+    };
+
     const completeSignup = async (e: React.FormEvent) => {
         e.preventDefault();
-        const err = validateStep(step);
+        if (signupPending.current || step !== 3) return;
+        setDetailsSubmitted(true);
+        const err = validateStep(1) || validateStep(2) || validateStep(3);
         if (err) {
             setErrorMsg(err);
             // Phase 4: shift keyboard focus to the first offending Step-3 field
             // so the user never has to scroll to discover the error.
             if (step === 3) {
                 if (!fullName || fullName.length < 3)        fullNameRef.current?.focus();
-                else if (!mobile || mobile.length !== 10)    mobileFieldRef.current?.focus();
+                else if (!isMobileNumber(mobile))    mobileFieldRef.current?.focus();
             }
             return;
         }
         
+        const match = availableCurriculums.find(c => c.code === selectedCurriculumCode);
+        if (!match) return;
+        signupPending.current = true;
+        setRegistrationUncertain(false);
         setIsLoading(true);
         setErrorMsg('');
-
-        const match = availableCurriculums.find(c => c.code === selectedCurriculumCode);
-        const curriculumCode = match ? match.code : '';
-        const finalGrade = match ? match.grade : '';
-
+        let requestSent = false;
         try {
-            const res = await fetch(`${apiBase}/auth/signup`, {
+            recoveryMarker.current = await signupRecoveryKey(userId);
+            const alreadyPending = hasPendingSignupRecovery(recoveryMarker.current);
+            setPendingSignupRecovery(recoveryMarker.current, true);
+            requestSent = true;
+            const res = await onlineFetch(`${apiBase}/auth/signup`, {
                 method: 'POST',
+                cache: 'no-store',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    name: fullName,
-                    nickName: userId,
-                    mobile: mobile,
-                    passkey: passkey,
-                    avatarSeed: `https://api.dicebear.com/9.x/personas/svg?seed=${avatar}&backgroundColor=transparent`,
-                    role: 'student',
-                    curriculum_code: curriculumCode,
-                    grade: finalGrade,
-                    school: schoolName || 'Not Specified',
-                    parentName: fullName, // Automatically set since Guardian fields removed
-                    parentMobile: mobile, // Automatically set since Guardian fields removed
-                    vaultQuestion: vaultQuestion,
-                    vaultAnswer: vaultAnswer,
-                    inviteCode: inviteCode || null
+                    username: userId,
+                    avatar_seed: avatar,
+                    board: match.board,
+                    grade: match.grade,
+                    curriculum_code: match.code,
+                    school: schoolName.trim() || null,
+                    full_name: fullName.trim(),
+                    mobile,
+                    pin,
+                    pin_confirmation: pinConfirmation,
+                    invite_code: inviteCode || null
                 })
             });
 
-            const data = await res.json();
+            const data = await res.json().catch(() => null);
             
             if (res.ok) {
-                setGeneratedRollNumber(data.roll_number);
-                setStep(4); // Success step
-            } else {
-                setErrorMsg(data.detail || data.message || "Failed to create account. Please try again.");
+                const grant = hasSessionGrant(data, userId);
+                const code = data?.username === userId && typeof data.recovery_code === 'string' && data.recovery_code.trim()
+                    ? data.recovery_code : '';
+                setGeneratedRollNumber(grant && code && typeof data.roll_number === 'string' ? data.roll_number : '');
+                setRecoveryCode(code);
+                setPin('');
+                setPinConfirmation('');
+                setInviteCode('');
+                setFullName('');
+                setMobile('');
+                setSchoolName('');
+                setStep(4);
+                if (grant && code) {
+                    setCanRetrySession(true);
+                    await loadSignupSession(() => startSession(userId, 'signup'));
+                } else {
+                    setSessionError('Registration returned incomplete details. Try signing in to finish setting up your recovery code.');
+                }
+                return;
             }
-        } catch (error) {
-            setErrorMsg("Network error. Please check your connection.");
+            if (res.status >= 400 && res.status < 500 && !alreadyPending) setPendingSignupRecovery(recoveryMarker.current, false);
+            if (res.status >= 500) setRegistrationUncertain(true);
+            const detail = data?.detail;
+            if (res.status === 409 && detail === 'Username is already registered.') {
+                setUserIdStatus('taken');
+                setStep(1);
+            } else if (res.status === 409 && detail === 'Mobile number is already registered.') {
+                setMobileStatus('taken');
+            } else if (res.status === 429) {
+                setErrorMsg('Too many registration attempts. Wait before trying again.');
+            } else if (res.status === 400 && detail === 'Invalid invite code.') {
+                setInviteCodeStatus('invalid');
+            } else if (res.status === 400 && (detail === 'Select an active board and grade.' || detail === 'Choose a grade from 5 to 12.')) {
+                setStep(2);
+                setErrorMsg('Select an active board and grade.');
+            } else if (res.status === 422 && detail === 'This username is reserved.') {
+                setStep(1);
+                setErrorMsg('This username is reserved.');
+            } else if (res.status === 422 && detail === 'Enter a full name of at least three characters.') {
+                setFullNameTouched(true);
+                fullNameRef.current?.focus();
+                setErrorMsg('Enter a full name of at least three characters.');
+            } else if (res.status === 422 && detail === 'PIN confirmation does not match.') {
+                setErrorMsg('PINs do not match.');
+            } else if (res.status === 422 && detail === 'Choose a less predictable PIN.') {
+                setErrorMsg('Choose a less predictable PIN.');
+            } else {
+                setErrorMsg(res.status === 422 ? 'Check the registration fields and try again.'
+                    : 'Could not confirm registration. If the account was created, sign in before trying again.');
+            }
+        } catch {
+            setRegistrationUncertain(requestSent);
+            setErrorMsg(requestSent ? 'Connection interrupted. Registration may have completed. Try signing in before submitting again.'
+                : 'Registration needs browser storage to keep your recovery setup pending. Enable browser storage and try again.');
         } finally {
+            setPin('');
+            setPinConfirmation('');
+            signupPending.current = false;
             setIsLoading(false);
         }
     };
@@ -285,17 +424,17 @@ export default function SignupView({ apiBase = import.meta.env.VITE_API_URL || '
                             {step === 1 && <UserIcon className="w-6 h-6 text-brand-primary" />}
                             {step === 2 && <BookOpen className="w-6 h-6 text-brand-primary" />}
                             {step === 3 && <Shield className="w-6 h-6 text-brand-primary" />}
-                            {step === 4 && <Check className="w-6 h-6 text-semantic-success" />}
+                            {step >= 4 && <Check className="w-6 h-6 text-semantic-success" />}
                         </div>
                         <div>
                             <h2 className="text-xl font-black text-text-primary tracking-wide">
                                 {step === 1 && "The Persona"}
                                 {step === 2 && "The Curriculum"}
-                                {step === 3 && "The Vault"}
-                                {step === 4 && "Success!"}
+                                {step === 3 && "Account Details"}
+                                {step === 4 && (canRetrySession ? "Account created" : "Finish registration")}
                             </h2>
                             <p className="text-sm font-semibold text-text-secondary">
-                                {step < 4 ? `Step ${step} of 3` : "You're all set"}
+                                {step < 4 ? `Step ${step} of 3` : "Recovery setup"}
                             </p>
                         </div>
                     </div>
@@ -362,8 +501,11 @@ export default function SignupView({ apiBase = import.meta.env.VITE_API_URL || '
                                         value={userId}
                                         onChange={handleUserIdInput}
                                         placeholder="Choose a cool gamertag"
+                                        autoComplete="username"
+                                        autoCapitalize="none"
+                                        spellCheck={false}
                                         success={userIdStatus === 'available'}
-                                        errorText={(userIdStatus === 'taken' || errorMsg) ? (errorMsg || 'That username is taken') : undefined}
+                                        errorText={usernameError || errorMsg || undefined}
                                         icon={
                                             userIdStatus === 'checking'  ? <Loader2 className="w-5 h-5 animate-spin text-brand-primary" /> :
                                             userIdStatus === 'available' ? <Check   className="w-5 h-5 text-semantic-success" /> : null
@@ -373,9 +515,14 @@ export default function SignupView({ apiBase = import.meta.env.VITE_API_URL || '
                                     {userIdStatus === 'available' && (
                                         <p className="text-xs text-semantic-success mt-2 font-medium">Gamertag is available!</p>
                                     )}
-                                    {userIdStatus === 'taken' && (
+                                    {userIdStatus === 'error' && (
+                                        <button type="button" onClick={() => checkUserId(userId)} className="mt-2 text-sm font-semibold text-brand-primary">
+                                            Retry username check
+                                        </button>
+                                    )}
+                                    {userIdStatus === 'taken' && userIdSuggestions.length > 0 && (
                                         <div className="mt-2">
-                                            <p className="text-xs text-semantic-error font-medium mb-1">Taken. Try one of these:</p>
+                                            <p className="text-xs text-text-secondary font-medium mb-1">Try one of these</p>
                                             <div className="flex flex-wrap gap-2">
                                                 {userIdSuggestions.map(s => (
                                                     // Phase 2: aria-label + 44px-minimum touch target (py-2 px-3) + focus ring
@@ -383,7 +530,7 @@ export default function SignupView({ apiBase = import.meta.env.VITE_API_URL || '
                                                         key={s}
                                                         type="button"
                                                         aria-label={`Use suggested gamertag: ${s}`}
-                                                        onClick={() => { setUserId(s); setUserIdStatus('available'); setErrorMsg(''); }}
+                                                        onClick={() => checkUserId(s)}
                                                         className="text-xs bg-bg-surface-elevated border border-border-subtle px-3 py-2 rounded-md text-text-secondary hover:text-text-primary transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-1 focus-visible:ring-offset-bg-app"
                                                     >
                                                         {s}
@@ -427,8 +574,8 @@ export default function SignupView({ apiBase = import.meta.env.VITE_API_URL || '
                                         <button
                                             type="button"
                                             role="radio"
-                                            aria-checked={goalType === 'competitive_exam'}
-                                            onClick={() => { setGoalType('competitive_exam'); setSelectedCurriculumCode(''); }}
+                                            aria-checked={false}
+                                            disabled
                                             className={`flex-1 py-4 px-4 rounded-xl text-sm font-bold border-2 transition-all flex flex-col items-center gap-2 relative cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2 focus-visible:ring-offset-bg-app ${
                                                 goalType === 'competitive_exam'
                                                     ? 'bg-brand-primary/10 border-brand-primary text-brand-primary shadow-[0_0_15px_rgba(250,204,21,0.2)]'
@@ -436,7 +583,7 @@ export default function SignupView({ apiBase = import.meta.env.VITE_API_URL || '
                                             }`}
                                         >
                                             <Users className="w-6 h-6" />
-                                            Competitive Exams
+                                            Competitive Exams (Unavailable)
                                             {goalType === 'competitive_exam' && (
                                                 <div className="absolute top-2 right-2 bg-brand-primary rounded-full p-0.5">
                                                     <Check className="w-3 h-3 text-black" />
@@ -460,8 +607,8 @@ export default function SignupView({ apiBase = import.meta.env.VITE_API_URL || '
                                             </label>
                                             {filteredCurriculums.length === 0 ? (
                                                 <div className="bg-bg-surface-elevated border border-border-subtle rounded-xl p-4 text-center">
-                                                    <p className="text-sm font-bold text-brand-primary">Coming Soon!</p>
-                                                    <p className="text-xs text-text-secondary mt-1">We are adding new curriculums soon.</p>
+                                                    <p className="text-sm font-bold text-brand-primary">{curriculumsLoading ? 'Loading curriculums...' : curriculumsError ? 'Could not load curriculums' : 'No curriculums available'}</p>
+                                                    <p className="text-xs text-text-secondary mt-1">{curriculumsError ? 'Please try again later.' : !curriculumsLoading ? 'Select another arena or check back later.' : ''}</p>
                                                 </div>
                                             ) : (
                                                 <div className="relative">
@@ -512,8 +659,8 @@ export default function SignupView({ apiBase = import.meta.env.VITE_API_URL || '
                                         onBlur={() => setFullNameTouched(true)}
                                         placeholder="e.g., John Doe"
                                         errorText={
-                                            fullNameTouched && fullName.length < 3
-                                                ? 'Please enter your full name (at least 3 characters).'
+                                            (detailsSubmitted || fullNameTouched) && (fullName.trim().length < 3 || fullName.trim().length > 100)
+                                                ? 'Please enter your full name (3–100 characters).'
                                                 : undefined
                                         }
                                     />
@@ -526,69 +673,46 @@ export default function SignupView({ apiBase = import.meta.env.VITE_API_URL || '
                                         label="Mobile Number *"
                                         type="tel"
                                         inputMode="numeric"
+                                        autoComplete="tel-national"
                                         value={mobile}
-                                        onChange={handleMobileInput}
+                                        onChange={event => checkMobile(event.target.value)}
                                         onBlur={() => setStep3MobileTouched(true)}
                                         maxLength={10}
                                         placeholder="10-digit number"
+                                        helperText="Enter your Indian mobile number without +91."
                                         success={mobileStatus === 'available'}
                                         errorText={
-                                            step3MobileTouched && mobile.length > 0 && mobile.length < 10
-                                                ? 'Please enter a valid 10-digit mobile number.'
+                                            (detailsSubmitted || (step3MobileTouched && mobile.length > 0)) && !isMobileNumber(mobile)
+                                                ? 'Enter 10 digits starting with 6, 7, 8, or 9.'
                                                 : mobileStatus === 'taken'
-                                                    ? 'Number already in use. A sibling account will be created! 👯'
+                                                    ? 'This mobile number is already registered.'
+                                                    : mobileStatus === 'error' ? 'Could not check this mobile number.'
                                                     : undefined
                                         }
-                                        icon={mobileStatus === 'checking' ? <Loader2 className="w-5 h-5 animate-spin text-brand-primary" /> : undefined}
+                                        icon={mobileStatus === 'checking' ? <Loader2 className="w-5 h-5 animate-spin text-brand-primary" />
+                                            : mobileStatus === 'available' ? <Check className="w-5 h-5 text-semantic-success" aria-hidden="true" /> : undefined}
                                         iconPosition="right"
                                     />
-                                </div>
-
-                                <div>
-                                    <label className="text-xs font-semibold text-text-secondary uppercase tracking-wider mb-2 block flex items-center">
-                                        Secure Passkey (4-Digits) <span className="text-semantic-error ml-1 font-bold text-sm leading-none">*</span>
-                                    </label>
-                                    <OtpInput value={passkey} onChange={setPasskey} />
-                                </div>
-
-                                <hr className="border-border-subtle my-4" />
-                                <h3 className="text-text-secondary text-sm font-bold uppercase tracking-wider mb-3">Secure Your Vault</h3>
-
-                                <div>
-                                    <label htmlFor="vaultQuestion" className="text-xs font-semibold text-text-secondary uppercase tracking-wider mb-2 block flex items-center">
-                                        Secret Question <span className="text-semantic-error ml-1 font-bold text-sm leading-none">*</span>
-                                    </label>
-                                    {/* Phase 2 & 4: custom chevron replaces OS-default arrow (appearance-none) + WCAG focus ring */}
-                                    <div className="relative">
-                                        <select
-                                            id="vaultQuestion"
-                                            value={vaultQuestion}
-                                            onChange={(e) => setVaultQuestion(e.target.value)}
-                                            className="w-full bg-bg-surface border-2 border-border-subtle rounded-xl px-4 py-3 pr-10 text-text-primary text-sm font-medium focus:border-brand-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2 focus-visible:ring-offset-bg-app transition-colors shadow-inner appearance-none"
-                                        >
-                                            <option value="" disabled>Select a question...</option>
-                                            <option value="What is your dream superpower?">What is your dream superpower?</option>
-                                            <option value="What is your favorite video game?">What is your favorite video game?</option>
-                                            <option value="What is the name of your favorite pet or animal?">What is the name of your favorite pet or animal?</option>
-                                            <option value="What is your favorite cartoon character?">What is your favorite cartoon character?</option>
-                                        </select>
-                                        <div className="pointer-events-none absolute inset-y-0 right-3 flex items-center" aria-hidden="true">
-                                            <svg className="w-4 h-4 text-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                                                <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-                                            </svg>
-                                        </div>
+                                    <div aria-live="polite">
+                                        {mobileStatus === 'available' && <p className="mt-2 text-xs font-medium text-semantic-success">Mobile number is available.</p>}
+                                        {mobileStatus === 'error' && (
+                                            <button type="button" onClick={() => checkMobile(mobile)} className="mt-2 text-sm font-semibold text-brand-primary">
+                                                Retry mobile check
+                                            </button>
+                                        )}
                                     </div>
                                 </div>
 
-                                <div>
-                                    <Input
-                                        id="vaultAnswer"
-                                        label="Vault Answer *"
-                                        value={vaultAnswer}
-                                        onChange={e => setVaultAnswer(e.target.value)}
-                                        placeholder="Keep it secret, keep it safe..."
-                                        autoComplete="off"
-                                    />
+                                <div className="space-y-3">
+                                    <PinInput id="signupPin" label="Create a six-digit PIN *" required
+                                        autoComplete="new-password" disabled={isLoading} value={pin}
+                                        onChange={value => { setPin(value); setErrorMsg(''); }}
+                                        error={detailsSubmitted || pin.length === 6 ? validatePin(pin) : undefined} />
+                                    <PinInput id="signupPinConfirmation" label="Confirm PIN *" required
+                                        autoComplete="new-password" disabled={isLoading} value={pinConfirmation}
+                                        onChange={value => { setPinConfirmation(value); setErrorMsg(''); }}
+                                        error={detailsSubmitted && pinConfirmation.length !== 6 ? 'Enter all six digits to confirm your PIN.'
+                                            : pinConfirmation.length === 6 && pinConfirmation !== pin ? 'PINs do not match.' : undefined} />
                                 </div>
 
                                 <div aria-live="polite">
@@ -607,11 +731,13 @@ export default function SignupView({ apiBase = import.meta.env.VITE_API_URL || '
                                                 label="Invite Code (Optional)"
                                                 value={inviteCode}
                                                 onChange={handleInviteCodeInput}
+                                                maxLength={20}
                                                 placeholder="Enter invite code"
+                                                helperText="Add a referral code if another student invited you."
                                                 className="uppercase font-mono tracking-widest"
                                                 autoComplete="off"
                                                 success={inviteCodeStatus === 'valid'}
-                                                errorText={inviteCodeStatus === 'invalid' ? "Invalid code. Leave blank if you don't have one." : undefined}
+                                                errorText={inviteCodeStatus === 'invalid' ? "Invalid student code. Leave blank if you don't have one." : inviteCodeStatus === 'error' ? 'Could not check this code.' : undefined}
                                                 icon={inviteCodeStatus === 'checking' ? <Loader2 className="w-5 h-5 animate-spin text-brand-primary" /> : undefined}
                                                 iconPosition="right"
                                             />
@@ -621,7 +747,7 @@ export default function SignupView({ apiBase = import.meta.env.VITE_API_URL || '
                                                     animate={{ opacity: 1, y: 0 }}
                                                     className="mt-2 bg-semantic-success/10 border border-semantic-success/20 px-3 py-2 rounded-lg inline-block"
                                                 >
-                                                    <p className="text-xs text-semantic-success font-bold">Valid code! +50 XP will be added to your account.</p>
+                                                    <p className="text-xs text-semantic-success font-bold">Valid student invite code.</p>
                                                 </motion.div>
                                             )}
                                         </div>
@@ -632,44 +758,60 @@ export default function SignupView({ apiBase = import.meta.env.VITE_API_URL || '
                         
                         {step === 4 && (
                             // Phase 3: successMotion respects prefers-reduced-motion (scale → fade)
-                            <motion.div key="step4" {...successMotion} className="text-center py-6">
-                                <div className="w-20 h-20 bg-semantic-success/10 border border-semantic-success/30 rounded-full flex items-center justify-center mx-auto mb-6 shadow-[0_0_30px_rgba(0,255,163,0.2)]">
-                                    <Check className="w-10 h-10 text-semantic-success" />
-                                </div>
-                                <h2 className="text-3xl font-black text-text-primary mb-2 tracking-tight">Welcome to the Arena! 🏟️</h2>
-                                <p className="text-text-secondary text-sm mb-4">Your profile is ready. Time to level up!</p>
+                            <motion.div key="success" {...successMotion} className="text-center py-6">
+                                {recoveryCode && !sessionError && (
+                                    <>
+                                        <div className="w-20 h-20 bg-semantic-success/10 border border-semantic-success/30 rounded-full flex items-center justify-center mx-auto mb-6 shadow-[0_0_30px_rgba(0,255,163,0.2)]">
+                                            <Check className="w-10 h-10 text-semantic-success" />
+                                        </div>
+                                        <p className="text-text-secondary text-sm mb-4">Save your recovery code to finish setting up your account.</p>
+                                    </>
+                                )}
 
-                                {/* Phase 5: Gamified XP reward banner — peak-end emotional payoff */}
-                                <motion.div
-                                    role="status"
-                                    aria-label="100 Starter XP unlocked"
-                                    initial={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: 10 }}
-                                    animate={{ opacity: 1, y: 0 }}
-                                    transition={shouldReduceMotion
-                                        ? { duration: 0.15 }
-                                        : { delay: 0.3, type: 'spring', stiffness: 300, damping: 25 }}
-                                    className="bg-brand-primary/10 border border-brand-primary/30 rounded-xl px-4 py-3 mb-6 flex items-center gap-3 justify-center shadow-[0_0_20px_rgba(250,204,21,0.08)]"
-                                >
-                                    <span className="text-2xl" aria-hidden="true">🎉</span>
-                                    <div className="text-left">
-                                        <p className="text-xs font-semibold text-text-secondary uppercase tracking-widest">Bonus Unlocked</p>
-                                        <p className="text-sm font-black text-brand-primary tracking-wide">+100 Starter XP awarded!</p>
-                                    </div>
-                                </motion.div>
-
-                                <div className="bg-bg-surface-elevated border border-border-subtle rounded-card p-4 mb-8">
+                                {generatedRollNumber && <div className="bg-bg-surface-elevated border border-border-subtle rounded-card p-4 mb-8">
                                     <p className="text-xs font-semibold text-text-muted uppercase tracking-widest mb-1">Your Roll Number</p>
                                     <p className="text-2xl font-black text-brand-primary tracking-wider font-mono">{generatedRollNumber}</p>
-                                </div>
+                                </div>}
 
-                                <Button onClick={() => onToggleLogin(mobile)} fullWidth>
-                                    PROCEED TO LOGIN
+                                {recoveryCode ? (
+                                    <RecoveryCodeDisplay username={userId} code={recoveryCode} onAcknowledge={setRecoveryCodeSaved} />
+                                ) : <p role="alert" className="mb-4 text-sm text-text-secondary">Signup did not return a recovery code.</p>}
+                                {sessionError && (
+                                    <div className="mb-4 space-y-2">
+                                        <p role="alert" className="text-sm text-semantic-error">{sessionError}</p>
+                                        {canRetrySession && (
+                                            <Button type="button" size="sm" variant="secondary" onClick={retrySession}>Retry loading session</Button>
+                                        )}
+                                        <Button type="button" size="sm" variant="ghost"
+                                            disabled={isLoading || Boolean(recoveryCode && !recoveryCodeSaved)}
+                                            onClick={() => {
+                                                if (recoveryCode && recoveryCodeSaved) setPendingSignupRecovery(recoveryMarker.current, false);
+                                                setRecoveryCode('');
+                                                setRecoveryCodeSaved(false);
+                                                onToggleLogin(userId);
+                                            }}>
+                                            Go to Login
+                                        </Button>
+                                    </div>
+                                )}
+                                <Button type="button" onClick={() => {
+                                    if (user?.username !== userId || !recoveryCode || !recoveryCodeSaved) return;
+                                    setPendingSignupRecovery(recoveryMarker.current, false);
+                                    setRecoveryCode('');
+                                    setRecoveryCodeSaved(false);
+                                    onContinueToDashboard();
+                                }} isLoading={isLoading} disabled={user?.username !== userId || !recoveryCode || !recoveryCodeSaved} fullWidth>
+                                    Continue to Dashboard
                                     <ArrowRight className="w-5 h-5 ml-2" />
                                 </Button>
                             </motion.div>
                         )}
                     </AnimatePresence>
                 </div>
+
+                {step === 3 && registrationUncertain && (
+                    <Button type="button" variant="ghost" onClick={() => onToggleLogin(userId)}>Go to Login</Button>
+                )}
 
                 {/* Footer Navigation */}
                 {step < 4 && (
@@ -678,6 +820,7 @@ export default function SignupView({ apiBase = import.meta.env.VITE_API_URL || '
                             // Phase 2: focus ring + adequate padding on Back nav button
                             <button
                                 type="button"
+                                disabled={isLoading}
                                 onClick={() => { setStep(step - 1); setErrorMsg(''); }}
                                 className="flex items-center gap-2 text-text-secondary hover:text-text-primary transition-colors cursor-pointer font-bold text-sm rounded-md px-1 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/60 focus-visible:ring-offset-1 focus-visible:ring-offset-bg-app"
                             >
@@ -692,7 +835,7 @@ export default function SignupView({ apiBase = import.meta.env.VITE_API_URL || '
                                 isLoading={isLoading}
                                 className="ml-auto"
                             >
-                                {isLoading ? 'COMPLETE' : 'COMPLETE'}
+                                CREATE ACCOUNT
                             </Button>
                         ) : (
                             <Button
@@ -711,7 +854,7 @@ export default function SignupView({ apiBase = import.meta.env.VITE_API_URL || '
             {step === 1 && (
                 <div className="mt-6 text-center relative z-10">
                     <button 
-                        onClick={() => onToggleLogin(mobile)} 
+                        onClick={() => onToggleLogin(userId)}
                         className="text-sm font-bold text-text-secondary hover:text-text-primary transition-colors cursor-pointer group"
                     >
                         Already have an account? <span className="text-brand-primary group-hover:text-[#FDE047] transition-colors">Log In</span>

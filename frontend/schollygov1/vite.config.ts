@@ -1,19 +1,52 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
-import path from 'path';
-import { defineConfig } from 'vite';
+import { fileURLToPath } from 'node:url';
+import { defineConfig, type PreviewServer, type ViteDevServer } from 'vite';
+import { createSessionProxy } from './session/proxy.mjs';
+
+function attachProxy(server: ViteDevServer | PreviewServer) {
+  const proxy = createSessionProxy({
+    database: ':memory:',
+    origin: req => {
+      const host = req.headers.host;
+      if (!/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host)) return null;
+      return (req.socket.encrypted ? 'https://' : 'http://') + host;
+    }
+  });
+  server.middlewares.use((req, res, next) => {
+    if (/^\/api(?:\/|\?|$)/i.test(req.url ?? '')) void proxy.handler(req, res);
+    else next();
+  });
+  server.httpServer?.once('close', proxy.close);
+}
 
 export default defineConfig(() => {
   return {
     base: '/',
     plugins: [
+      { name: 'student-session', configureServer: attachProxy, configurePreviewServer: attachProxy },
       react(),
       tailwindcss(),
       ...(process.env.TEST_MODE === 'true' ? [] : [
         VitePWA({
-          registerType: 'autoUpdate',
-          includeAssets: ['logo-192.png', 'logo-512.png'],
+          registerType: 'prompt',
+          injectRegister: 'script',
+          workbox: {
+            skipWaiting: false,
+            clientsClaim: true,
+            cleanupOutdatedCaches: true,
+            globPatterns: ['index.html', 'registerSW.js', 'assets/**/*.{js,css,woff2}'],
+            navigateFallbackDenylist: [/^\/api(?:\/|\?|$)/i],
+            // Never persist API results or enqueue failed mutations for background sync.
+            runtimeCaching: (['GET', 'POST', 'PATCH', 'PUT', 'DELETE'] as const).map(method => ({
+              method,
+              urlPattern: ({ url }) => /^\/api(?:\/|$)/i.test(url.pathname),
+              handler: 'NetworkOnly' as const,
+              options: { fetchOptions: { cache: 'no-store' as const } },
+            })),
+          },
+          includeAssets: ['favicon.svg', 'logo-192.png', 'logo-512.png'],
           manifest: {
             name: 'SchollyGo',
             short_name: 'SchollyGo',
@@ -48,10 +81,12 @@ export default defineConfig(() => {
     ],
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': fileURLToPath(new URL('.', import.meta.url)),
       },
     },
     build: {
+      // Keep small font subsets under font-src 'self' and in the worker precache.
+      assetsInlineLimit: file => file.endsWith('.woff2') ? false : undefined,
       rollupOptions: {
         // Let Vite handle chunking automatically to prevent circular dependency errors
       }

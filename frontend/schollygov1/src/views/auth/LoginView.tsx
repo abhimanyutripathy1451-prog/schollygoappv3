@@ -1,374 +1,152 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { motion, AnimatePresence, useAnimation, useReducedMotion } from 'motion/react';
+import { API_BASE, onlineFetch } from '../../config/api';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { ArrowRight } from 'lucide-react';
 import { useAuthStore } from '../../stores/auth';
 import { AuthLayout } from '../../components/layout/AuthLayout';
-import { OtpInput } from '../../components/ui/OtpInput';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
-import { AvatarContainer } from '../../components/ui/AvatarContainer';
-import { RecoveryModal } from '../../components/ui/RecoveryModal';
-import { 
-    User as UserIcon, AlertCircle, 
-    ArrowRight, ArrowLeft, Loader2, AlertOctagon
-} from 'lucide-react';
+import { PinInput } from '../../components/ui/PinInput';
+import { useDeferUpdate } from '../../components/ui/PwaUpdates';
+
+import { normalizeUsername, hasSessionGrant, validateUsername } from '../../utils/authForms';
 
 interface LoginViewProps {
     apiBase?: string;
-    prefilledMobile?: string;
+    prefilledUsername?: string;
+    notice?: string;
     onLoginSuccess: () => void;
-    onNavigate: (route: string) => void;
+    onNavigate: (route: string, username?: string) => void;
 }
 
-type Profile = {
-    id: string;
-    username: string;
-    avatar_seed: string;
-};
+function retryDelay(response: Response): number {
+    const header = response.headers.get('Retry-After')?.trim();
+    if (!header) return 60_000;
+    if (/^[0-9]+$/.test(header)) {
+        const seconds = Number(header);
+        return Number.isSafeInteger(seconds) ? seconds * 1000 : 60_000;
+    }
+    const date = Date.parse(header);
+    return Number.isFinite(date) ? Math.max(0, date - Date.now()) : 60_000;
+}
 
-export default function LoginView({ apiBase = import.meta.env.VITE_API_URL || '', prefilledMobile = '', onLoginSuccess, onNavigate }: LoginViewProps) {
-    const { updateUser, fetchUser } = useAuthStore();
-    
-    // State Variables
-    const [step, setStep] = useState<'mobile' | 'profiles' | 'passkey'>('mobile');
-    const [mobile, setMobile] = useState(prefilledMobile);
-    const [profiles, setProfiles] = useState<Profile[]>([]);
-    const [selectedProfile, setSelectedProfile] = useState<Profile | null>(null);
-    const [passkey, setPasskey] = useState('');
-    
+export default function LoginView({ apiBase = API_BASE, prefilledUsername = '', notice, onLoginSuccess, onNavigate }: LoginViewProps) {
+    const { startSession } = useAuthStore();
+    const [username, setUsername] = useState(prefilledUsername);
+    const [pin, setPin] = useState('');
     const [isLoading, setIsLoading] = useState(false);
-    const [errorMsg, setErrorMsg] = useState('');
-    const [showForgotPasskey, setShowForgotPasskey] = useState(false);
-    const [rememberMe, setRememberMe] = useState(false);
-    
-    const mobileRef = useRef<HTMLInputElement>(null);
-    const mobileContainerRef = useRef<HTMLDivElement>(null);
-    const shakeControls = useAnimation();
-    const shouldReduceMotion = useReducedMotion();
-
-    const [mobileTouched, setMobileTouched] = useState(false);
-    const [mobileError, setMobileError] = useState('');
-    const [passkeyTouched, setPasskeyTouched] = useState(false);
+    const submitting = useRef(false);
+    const [submitted, setSubmitted] = useState(false);
+    const [error, setError] = useState('');
+    const [retryAt, setRetryAt] = useState(0);
+    const [remainingSeconds, setRemainingSeconds] = useState(0);
+    useDeferUpdate(isLoading || !!username || !!pin || remainingSeconds > 0);
 
     useEffect(() => {
-        if (window.innerWidth > 768 && mobileRef.current && !prefilledMobile && step === 'mobile') {
-            mobileRef.current.focus();
-        }
-    }, [prefilledMobile, step]);
+        setUsername(prefilledUsername);
+    }, [prefilledUsername]);
 
     useEffect(() => {
-        if (prefilledMobile) {
-            setMobile(prefilledMobile);
-            setMobileTouched(true);
-        }
-    }, [prefilledMobile]);
+        if (!retryAt) return;
+        const updateCountdown = () => {
+            const seconds = Math.max(0, Math.ceil((retryAt - Date.now()) / 1000));
+            setRemainingSeconds(seconds);
+            if (!seconds) setRetryAt(0);
+        };
+        updateCountdown();
+        const timer = window.setInterval(updateCountdown, 1000);
+        return () => window.clearInterval(timer);
+    }, [retryAt]);
 
-    // Validation: show error only after blur or explicit submit attempt
-    const isMobileInvalid =
-        (mobileTouched && mobile.length > 0 && mobile.trim().length < 10)
-        || !!mobileError;
+    const handleLogin = async (event: FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        if (submitting.current || retryAt > Date.now()) return;
+        setSubmitted(true);
+        setError('');
+        const normalizedUsername = normalizeUsername(username);
+        if (validateUsername(normalizedUsername) || !/^[0-9]{6}$/.test(pin)) return;
 
-    /** Plays a horizontal shake on the input container (respects reduced-motion). */
-    const shakeInput = async () => {
-        if (shouldReduceMotion) {
-            // Reduced-motion fallback: just re-trigger the error border (already handled by isMobileInvalid)
-            return;
-        }
-        await shakeControls.start({
-            x: [0, -8, 8, -6, 6, -3, 3, 0],
-            transition: { duration: 0.4, ease: 'easeInOut' },
-        });
-        shakeControls.set({ x: 0 });
-    };
-    const isPasskeyInvalid = passkeyTouched && (passkey.length > 0 && !/^\d{4}$/.test(passkey));
-
-    useEffect(() => {
-        if (step === 'passkey' && passkey.length === 4 && !isLoading) {
-            handleLogin();
-        }
-    }, [passkey, step]);
-
-    const handleLookup = async (e: React.FormEvent) => {
-        e.preventDefault();
-
-        // --- Helpful-friction gate (replaces silent disabled button) ---
-        if (!mobile || mobile.trim().length < 10) {
-            setMobileTouched(true);
-            setMobileError('Please enter your complete 10-digit mobile number to continue.');
-            mobileRef.current?.focus();
-            shakeInput();
-            return;
-        }
-
-        // Valid — clear any previous field error and proceed
-        setMobileError('');
-        setMobileTouched(false);
-
-        setErrorMsg('');
+        submitting.current = true;
         setIsLoading(true);
         try {
-            const response = await fetch(`${apiBase}/auth/lookup-profiles`, {
+            const response = await onlineFetch(`${apiBase}/auth/login`, {
                 method: 'POST',
+                cache: 'no-store',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ mobile: mobile.trim() })
+                body: JSON.stringify({ username: normalizedUsername, pin })
             });
-
+            if (response.status === 429) {
+                const delay = retryDelay(response);
+                setRetryAt(Date.now() + delay);
+                setRemainingSeconds(Math.ceil(delay / 1000));
+                if (!delay) setError('Too many sign-in attempts. Please try again.');
+                return;
+            }
             if (!response.ok) {
-                throw new Error('Failed to find accounts.');
+                setError(response.status >= 400 && response.status < 500
+                    ? 'Incorrect username or PIN. If you’ve tried several times, wait before trying again.'
+                    : 'Sign-in is temporarily unavailable. Please try again.');
+                return;
             }
 
-            const data = await response.json();
-            if (data.profiles && data.profiles.length > 0) {
-                setProfiles(data.profiles);
-                if (data.profiles.length === 1) {
-                    setSelectedProfile(data.profiles[0]);
-                    setStep('passkey');
-                } else {
-                    setStep('profiles');
-                }
-            } else {
-                setErrorMsg('No accounts found for this mobile number.');
+            const grant = hasSessionGrant(await response.json().catch(() => null), normalizedUsername);
+            if (!grant || !await startSession(normalizedUsername)) {
+                setError('Could not start your session. Please try again.');
+                return;
             }
-        } catch (error: any) {
-            setErrorMsg(error.message || 'Network error.');
-        } finally {
-            setIsLoading(false);
-        }
-    };
-
-    const handleLogin = async (e?: React.FormEvent) => {
-        if (e) e.preventDefault();
-        setPasskeyTouched(true);
-
-        if (!/^\d{4}$/.test(passkey) || !selectedProfile) return;
-
-        setErrorMsg('');
-        setIsLoading(true);
-
-        try {
-            const response = await fetch(`${apiBase}/auth/login`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    identifier: selectedProfile.id,
-                    passkey: passkey
-                })
-            });
-
-            if (!response.ok) {
-                let errStr = 'Login failed. Please check your PIN.';
-                try {
-                    const errData = await response.json();
-                    errStr = errData.detail || errStr;
-                } catch(err) {} 
-                throw new Error(errStr);
-            }
-
-            const data = await response.json();
-            let rawToken = data.access_token || data.token || data.data?.access_token || '';
-
-            if (!rawToken) {
-                throw new Error('Authentication succeeded, but no token was returned.');
-            }
-
-            const token = rawToken.replace(/^Bearer\s+/i, '').trim();
-
-            if (rememberMe) {
-                localStorage.setItem('token', token);
-                sessionStorage.removeItem('token');
-            } else {
-                sessionStorage.setItem('token', token);
-                localStorage.removeItem('token');
-            }
-
-            await fetchUser();
             onLoginSuccess();
-
-        } catch (error: any) {
-            setErrorMsg(error.message || 'Network error. Please try again.');
+        } catch {
+            setError('Could not connect to sign in. Please try again.');
         } finally {
+            submitting.current = false;
             setIsLoading(false);
-            setPasskey(''); // Clear on failure
+            setPin('');
+            setSubmitted(false);
         }
     };
-
-    const renderMobileStep = () => (
-        <motion.div initial={{ opacity: 0, x: -30 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 30 }} transition={{ type: "spring", stiffness: 300, damping: 25 }}>
-            <div className="mb-8">
-                <h2 className="text-2xl font-black text-text-primary tracking-wide">Welcome Back</h2>
-                <p className="text-sm font-semibold text-text-secondary mt-1">Enter your registered mobile number.</p>
-            </div>
-            <form onSubmit={handleLookup} className="space-y-5">
-                <div className="space-y-1">
-                    <Input
-                        id="mobile"
-                        ref={mobileRef}
-                        containerRef={mobileContainerRef}
-                        label="Mobile Number"
-                        value={mobile}
-                        onChange={(e) => {
-                            // Sanitize only — clear premature errors as the user types
-                            const val = e.target.value.replace(/\D/g, '').slice(0, 10);
-                            setMobile(val);
-                            if (mobileError || (mobileTouched && val.length >= 10)) {
-                                setMobileError('');
-                                if (val.length >= 10) setMobileTouched(false);
-                            }
-                        }}
-                        onBlur={() => setMobileTouched(true)}
-                        type="tel"
-                        required
-                        placeholder="10-digit mobile number"
-                        icon={<UserIcon className={`w-5 h-5 ${isMobileInvalid ? 'text-semantic-error' : 'text-text-muted'}`} />}
-                        errorText={
-                            mobileError
-                                ? mobileError
-                                : (isMobileInvalid ? 'Please enter a valid 10-digit number' : undefined)
-                        }
-                        animate={shakeControls}
-                    />
-                </div>
-
-                <Button
-                    type="submit"
-                    isLoading={isLoading}
-                    fullWidth
-                    className="mt-4"
-                >
-                    {isLoading ? 'SEARCHING...' : <>CONTINUE <ArrowRight className="w-4 h-4 ml-2" /></>}
-                </Button>
-            </form>
-        </motion.div>
-    );
-
-    const renderProfilesStep = () => (
-        <motion.div initial={{ opacity: 0, x: 30 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -30 }} transition={{ type: "spring", stiffness: 300, damping: 25 }}>
-            <div className="mb-8 text-center relative">
-                <button 
-                    onClick={() => { setStep('mobile'); setErrorMsg(''); }}
-                    className="absolute left-0 top-0 p-2 text-text-muted hover:text-text-primary transition-colors cursor-pointer"
-                >
-                    <ArrowLeft className="w-5 h-5" />
-                </button>
-                <h2 className="text-2xl font-black text-text-primary tracking-wide mt-1">Who's playing?</h2>
-                <p className="text-sm font-semibold text-text-secondary mt-1">Select your profile to continue.</p>
-            </div>
-            
-            <div className="grid grid-cols-2 gap-6 mt-6 justify-center">
-                {profiles.map(p => (
-                    <div 
-                        key={p.id} 
-                        onClick={() => { 
-                            setSelectedProfile(p); 
-                            setStep('passkey'); 
-                            setErrorMsg('');
-                        }} 
-                        className="cursor-pointer text-center group flex flex-col items-center"
-                    >
-                        <AvatarContainer src={p.avatar_seed} alt={p.username} size="xl" className="group-hover:border-brand-primary group-hover:shadow-[0_0_20px_rgba(250,204,21,0.5)] group-hover:scale-105" />
-                        <p className="text-text-primary font-bold mt-3 text-sm group-hover:text-brand-primary transition-colors">{p.username}</p>
-                    </div>
-                ))}
-            </div>
-        </motion.div>
-    );
-
-    const renderPasskeyStep = () => (
-        <motion.div initial={{ opacity: 0, x: 30 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -30 }} transition={{ type: "spring", stiffness: 300, damping: 25 }}>
-            <div className="mb-6 text-center relative">
-                <button 
-                    onClick={() => { 
-                        if (profiles.length === 1) {
-                            setStep('mobile');
-                        } else {
-                            setStep('profiles'); 
-                        }
-                        setErrorMsg(''); 
-                        setPasskey(''); 
-                    }}
-                    className="absolute left-0 top-0 p-2 text-text-muted hover:text-text-primary transition-colors cursor-pointer"
-                >
-                    <ArrowLeft className="w-5 h-5" />
-                </button>
-                <AvatarContainer src={selectedProfile?.avatar_seed} alt={selectedProfile?.username} size="md" className="mx-auto mb-3" />
-                <h2 className="text-2xl font-black text-text-primary tracking-wide">Hi, {selectedProfile?.username}!</h2>
-                <p className="text-sm font-semibold text-text-secondary mt-1">Enter your Secret PIN 🤫</p>
-            </div>
-
-            <form onSubmit={handleLogin} className="space-y-5">
-                <div className="space-y-1">
-                    <OtpInput
-                        value={passkey}
-                        onChange={setPasskey}
-                        isInvalid={isPasskeyInvalid}
-                        onBlur={() => setPasskeyTouched(true)}
-                    />
-                    
-                    <div className="flex items-center mt-4 justify-center cursor-pointer group" onClick={() => setRememberMe(!rememberMe)}>
-                        <div className={`w-4 h-4 rounded border flex items-center justify-center mr-2 transition-colors ${rememberMe ? 'bg-brand-primary border-brand-primary' : 'border-border-subtle group-hover:border-slate-400'}`}>
-                            {rememberMe && <svg viewBox="0 0 14 14" fill="none" className="w-3 h-3 text-black"><path d="M3 7.5L5.5 10L11 4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>}
-                        </div>
-                        <span className="text-xs text-text-secondary font-medium group-hover:text-text-primary transition-colors">Keep me signed in</span>
-                    </div>
-                </div>
-
-                <Button
-                    type="submit"
-                    disabled={passkey.length !== 4}
-                    isLoading={isLoading}
-                    fullWidth
-                    className="mt-4"
-                >
-                    {isLoading ? 'VERIFYING...' : <>CONTINUE <ArrowRight className="w-4 h-4 ml-2" /></>}
-                </Button>
-
-                <div className="flex justify-center mt-6">
-                    <a href="#" onClick={(e) => { e.preventDefault(); setShowForgotPasskey(true); }} className="text-sm font-bold text-brand-primary hover:text-brand-hover transition-colors">Forgot PIN? 🔑</a>
-                </div>
-            </form>
-        </motion.div>
-    );
 
     return (
         <AuthLayout tagline="YOUR SYLLABUS. YOUR PRACTICE. YOUR PROGRESS.">
-            <Card className="w-full shadow-2xl group border-[rgba(255,255,255,0.08)]">
-                <div className="absolute -right-20 -top-20 w-64 h-64 bg-brand-primary/5 rounded-full blur-3xl pointer-events-none group-hover:bg-brand-primary/10 transition-colors duration-500"></div>
-                
-                <AnimatePresence mode="wait">
-                    {step === 'mobile' && <div key="step-mobile">{renderMobileStep()}</div>}
-                    {step === 'profiles' && <div key="step-profiles">{renderProfilesStep()}</div>}
-                    {step === 'passkey' && <div key="step-passkey">{renderPasskeyStep()}</div>}
-                </AnimatePresence>
-
-                {/* Error Message Banner */}
-                {errorMsg && (
-                    <div aria-live="assertive" className="flex items-start gap-3 bg-semantic-error/5 border border-semantic-error/20 p-4 rounded-xl mt-4 animate-shake">
-                        <AlertOctagon className="w-6 h-6 text-semantic-error shrink-0 mt-0.5" />
-                        <div className="flex-1">
-                            <p className="text-xs font-bold tracking-wider uppercase text-semantic-error">ERROR</p>
-                            <p className="text-xs text-red-200 mt-0.5 leading-relaxed font-medium">{errorMsg}</p>
+            <Card className="w-full shadow-2xl">
+                <h1 className="mb-6 text-2xl font-black text-text-primary">Welcome Back</h1>
+                {notice && <p role="status" className="mb-5 rounded-xl border border-border-subtle p-3 text-sm text-text-secondary">{notice}</p>}
+                <form onSubmit={handleLogin} className="space-y-5" noValidate>
+                    <Input id="loginUsername" label="Username" autoComplete="username" autoCapitalize="none" spellCheck={false}
+                        value={username} onChange={event => { setUsername(event.target.value); setError(''); }}
+                        onBlur={() => setUsername(normalizeUsername)}
+                        maxLength={256} required disabled={isLoading}
+                        errorText={submitted ? validateUsername(normalizeUsername(username)) : undefined} />
+                    <PinInput id="loginPin" label="Six-digit PIN" required disabled={isLoading}
+                        value={pin} onChange={value => { setPin(value); setError(''); }}
+                        error={submitted && pin.length !== 6 ? 'Enter your six-digit PIN.' : undefined} />
+                    {error && <p role="alert" className="text-sm text-semantic-error">{error}</p>}
+                    {remainingSeconds > 0 && (
+                        <div className="text-sm text-text-secondary">
+                            <p role="alert">Too many sign-in attempts.</p>
+                            <p>Try again in {remainingSeconds}s.</p>
                         </div>
-                    </div>
-                )}
-            </Card>
-
-            {step === 'mobile' && (
-                <div className="mt-6 text-center relative z-10">
-                    <button 
-                        onClick={() => onNavigate('signup')} 
-                        className="text-sm font-bold text-text-secondary hover:text-text-primary transition-colors cursor-pointer group"
-                    >
-                        Don't have an account? <span className="text-brand-primary group-hover:text-[#FDE047] transition-colors">Sign Up</span>
+                    )}
+                    <Button type="submit" isLoading={isLoading} disabled={remainingSeconds > 0} fullWidth>
+                        Sign In <ArrowRight className="ml-2 h-4 w-4" aria-hidden="true" />
+                    </Button>
+                    <button type="button" onClick={() => {
+                        setPin('');
+                        setSubmitted(false);
+                        setError('');
+                        onNavigate('recover-pin', username);
+                    }}
+                        aria-haspopup="dialog" disabled={isLoading}
+                        className="mx-auto block text-sm font-bold text-brand-primary hover:text-brand-hover">
+                        Forgot PIN?
                     </button>
-                </div>
-            )}
-
-            {/* Multi-Step Recovery Modal */}
-            <RecoveryModal 
-                isOpen={showForgotPasskey} 
-                onClose={() => setShowForgotPasskey(false)} 
-                mobile={mobile} 
-            />
+                </form>
+            </Card>
+            <div className="relative z-10 mt-6 text-center">
+                <button type="button" disabled={isLoading} onClick={() => onNavigate('signup')}
+                    className="text-sm font-bold text-text-secondary hover:text-text-primary">
+                    Don’t have an account? <span className="text-brand-primary">Sign Up</span>
+                </button>
+            </div>
         </AuthLayout>
     );
 }

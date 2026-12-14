@@ -1,13 +1,15 @@
+import { API_BASE } from '../../config/api';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { 
     ArrowLeft, ArrowRight, Sword, Star, AlertCircle, ShieldCheck, Flame, Skull, 
     DownloadCloud, ClipboardList, Play, Timer, Check, X, TrendingUp, Trophy,
-    RotateCcw, Home, Loader2, AlertTriangle, Menu, Flag, ChevronLeft, ChevronRight, Grid, Stars
+    RotateCcw, Home, Loader2, AlertTriangle, Menu, Flag, ChevronLeft, ChevronRight, Grid, Stars, Target
 } from 'lucide-react';
 import { useAuthStore } from '../../stores/auth';
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
+import V2TopicPracticeArena from './V2TopicPracticeArena';
 
 interface QuizOption {
     text: string | null;
@@ -33,6 +35,7 @@ interface QuizQuestion {
 interface QuizArenaProps {
     chapter: any;
     topic?: any;
+    previewOnly?: boolean;
     apiBase?: string;
     onBack: () => void;
     onNavigate: (route: string) => void;
@@ -46,10 +49,11 @@ interface QuizArenaProps {
 type Screen = 'setup' | 'quiz' | 'review' | 'result' | 'review_answers';
 type DifficultyLevel = 'easy' | 'medium' | 'hard' | 'adaptive';
 
-export default function QuizArena({
+function LegacyQuizArena({
     chapter,
     topic,
-    apiBase = import.meta.env.VITE_API_URL || '',
+    previewOnly = false,
+    apiBase = API_BASE,
     onBack,
     onNavigate,
     onQuizComplete,
@@ -58,7 +62,7 @@ export default function QuizArena({
     onNextWarmup,
     onStartAdaptive
 }: QuizArenaProps) {
-    const { user, updateUser } = useAuthStore();
+    const { user, updateUser, authenticatedFetch } = useAuthStore();
     const [userTotalXP, setUserTotalXP] = useState(Number(user?.xp) || 0);
 
     const [currentScreen, setCurrentScreen] = useState<Screen>('setup');
@@ -94,6 +98,7 @@ export default function QuizArena({
 
     const [isLoading, setIsLoading] = useState<boolean>(false);
     const [fetchError, setFetchError] = useState<string | null>(null);
+    const [practiceSession, setPracticeSession] = useState<Record<string, any> | null>(null);
     const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
     const [isReportModalOpen, setIsReportModalOpen] = useState(false);
@@ -124,26 +129,6 @@ export default function QuizArena({
         if (activeQuestions.length === 0) return 0;
         return Math.round((calculatedScore / activeQuestions.length) * 100);
     }, [calculatedScore, activeQuestions.length]);
-
-    const calculatedEarnedXp = useMemo(() => {
-        let qXP = activeQuestions.reduce((sum, q, idx) => {
-            const userAns = answers[idx] || [];
-            const correctAns = q.ans || [];
-            const isCorrect = userAns.length === correctAns.length && userAns.every(val => correctAns.includes(val));
-            if (!isCorrect) return sum; // Incorrect answer = 0 XP
-            
-            let diff = q.difficulty || selectedDifficulty;
-            if (diff === 'easy') return sum + 1;
-            if (diff === 'hard') return sum + 3;
-            return sum + 2; // medium or adaptive
-        }, 0);
-        
-        let bonus = 0;
-        if (selectedDifficulty === 'easy') bonus = 10;
-        else if (selectedDifficulty === 'adaptive' || selectedDifficulty === 'medium') bonus = 20;
-        
-        return qXP + bonus;
-    }, [activeQuestions, answers, selectedDifficulty]);
 
     const potentialXp = useMemo(() => {
         let maxQXP = activeQuestions.reduce((sum, q) => {
@@ -205,9 +190,40 @@ export default function QuizArena({
         else if (difficulty === 'medium') mult = 2;
         else if (difficulty === 'hard') mult = 5;
         setCurrentMultiplier(mult);
-        fetchQuizData(difficulty);
+        if (!previewOnly) fetchQuizData(difficulty);
         return () => stopTimer();
     }, []);
+
+    useEffect(() => {
+        if (!previewOnly || !topic?.code && !topic?.id) return;
+        const controller = new AbortController();
+        const startSession = async () => {
+            setIsLoading(true);
+            setFetchError(null);
+            setPracticeSession(null);
+            try {
+                const code = encodeURIComponent(String(topic.code || topic.id));
+                const response = await authenticatedFetch(`${apiBase}/practice/topics/${code}/sessions`, {
+                    method: 'POST',
+                    signal: controller.signal
+                });
+                const data = await response.json().catch(() => null);
+                if (!response.ok) {
+                    const detail = data?.detail;
+                    throw new Error(typeof detail === 'string' ? detail : data?.message || `Unable to start practice (${response.status}).`);
+                }
+                if (!data || typeof data !== 'object') throw new Error('The practice session response was empty.');
+                setPracticeSession(data);
+            } catch (error) {
+                if (controller.signal.aborted) return;
+                setFetchError(error instanceof Error ? error.message : 'Unable to start practice.');
+            } finally {
+                if (!controller.signal.aborted) setIsLoading(false);
+            }
+        };
+        startSession();
+        return () => controller.abort();
+    }, [previewOnly, topic?.code, topic?.id, apiBase]);
 
     const fetchQuizData = async (overrideDifficulty?: DifficultyLevel) => {
         setIsLoading(true);
@@ -216,15 +232,12 @@ export default function QuizArena({
         const diffToUse = (typeof overrideDifficulty === 'string') ? overrideDifficulty : selectedDifficulty;
 
         try {
-            const token = localStorage.getItem('access_token') || sessionStorage.getItem('access_token') || localStorage.getItem('token') || sessionStorage.getItem('token') || '';
             const fetchUrl = quizType === 'mistakes' 
                 ? `${apiBase}/quiz/chapters/${chapter?.id}/mistakes`
                 : topic 
                     ? `${apiBase}/quiz/topics/${topic.id}/questions?difficulty=${diffToUse}`
                     : `${apiBase}/quiz/chapters/${chapter?.id}/questions/adaptive`;
-            const res = await fetch(fetchUrl, {
-                headers: { 'Authorization': `Bearer ${token}` }
-            });
+            const res = await authenticatedFetch(fetchUrl);
 
             if (!res.ok) {
                 const errText = await res.text();
@@ -268,7 +281,7 @@ export default function QuizArena({
             setCurrentScreen('setup');
 
         } catch (err: any) {
-            console.error('Quiz fetch error', err);
+            console.error('Request failed in QuizArena');
             setFetchError(err.message || 'Unable to connect to the quiz server.');
             setIsLoading(false);
         }
@@ -337,12 +350,10 @@ export default function QuizArena({
         });
 
         try {
-            const token = localStorage.getItem('access_token') || sessionStorage.getItem('access_token') || localStorage.getItem('token') || sessionStorage.getItem('token') || '';
-            const res = await fetch(`${apiBase}/quiz/attempts`, {
+            const res = await authenticatedFetch(`${apiBase}/quiz/attempts`, {
                 method: 'POST',
                 headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${token}`
+                    'Content-Type': 'application/json'
                 },
                 body: JSON.stringify({
                     idempotency_key: idempotencyKey,
@@ -365,8 +376,8 @@ export default function QuizArena({
             syncResult = await res.json();
 
 
-            // Overwrite backend xp with our new frontend logic
-            const finalXp = calculatedEarnedXp;
+            // Credit only the reward confirmed by the server.
+            const finalXp = typeof syncResult.earned_xp === 'number' ? syncResult.earned_xp : 0;
             setBackendVerifiedXp(finalXp);
             setDidLevelUp(syncResult.leveled_up);
             setNewLevel(syncResult.new_level);
@@ -388,7 +399,7 @@ export default function QuizArena({
             setCurrentScreen('result');
 
         } catch (err: any) {
-            console.error('Quiz submission error', err);
+            console.error('Request failed in QuizArena');
             setFetchError(err.message || "Unable to sync your progress to the server. Please check your connection.");
             setIsSubmitting(false);
             // Optionally, we could let them retry submitting the score, but for now we'll just show the error state in place.
@@ -411,12 +422,10 @@ export default function QuizArena({
 
         setIsSubmittingReport(true);
         try {
-            const token = localStorage.getItem('access_token') || sessionStorage.getItem('access_token') || localStorage.getItem('token') || sessionStorage.getItem('token') || '';
-            const res = await fetch(`${apiBase}/quiz/reports`, {
+            const res = await authenticatedFetch(`${apiBase}/quiz/reports`, {
                 method: 'POST',
                 headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${token}`
+                    'Content-Type': 'application/json'
                 },
                 body: JSON.stringify({
                     question_id: currentQuestion.id,
@@ -435,7 +444,7 @@ export default function QuizArena({
                 setReportError("Failed to submit report. Please try again.");
             }
         } catch (e) {
-            console.error(e);
+            console.error('Request failed in QuizArena');
             setReportError("Failed to submit report. Please check your connection.");
         } finally {
             setIsSubmittingReport(false);
@@ -470,7 +479,19 @@ export default function QuizArena({
             <div className="p-4 md:p-8 max-w-4xl mx-auto w-full flex-1 flex flex-col relative z-10 pb-20">
 
                 {/* Views */}
-                {isLoading ? (
+                {previewOnly ? (
+                    <div className="flex-1 flex flex-col items-center justify-center text-center gap-5 rounded-[2rem] border border-border-subtle bg-bg-surface p-8">
+                        <Target className="w-12 h-12 text-brand-primary" />
+                        <h1 className="text-2xl font-black text-text-primary">Practice Quiz</h1>
+                        <p className="text-lg font-bold text-brand-primary">{topic?.title}</p>
+                        {isLoading ? <p className="text-sm text-text-secondary">Starting practice session...</p> : fetchError ? (
+                            <p role="alert" className="text-sm text-semantic-error max-w-md">{fetchError}</p>
+                        ) : practiceSession ? (
+                            <p className="text-sm text-text-secondary max-w-md">Practice session started. Question answering will be available when the session answer API is integrated.</p>
+                        ) : null}
+                        <Button onClick={onBack}>BACK TO TOPICS</Button>
+                    </div>
+                ) : isLoading ? (
                     <div className="flex-1 flex flex-col items-center justify-center">
                         <Loader2 className="animate-spin w-12 h-12 text-brand-primary mb-6" />
                         <p className="font-bold text-white text-xl">Initializing Databank...</p>
@@ -838,26 +859,7 @@ export default function QuizArena({
                                             </div>
                                         </div>
 
-                                        {/* Breakdown */}
-                                        <div className="space-y-3 mb-6 border-b border-border-subtle pb-6">
-                                            <div className="flex justify-between items-center">
-                                                <div className="flex items-center gap-2">
-                                                    <div className="w-6 h-6 rounded-full bg-semantic-success/20 flex items-center justify-center border border-semantic-success/30">
-                                                        <Check className="w-3 h-3 text-semantic-success" />
-                                                    </div>
-                                                    <span className="text-white font-black uppercase text-xs tracking-widest">Correct</span>
-                                                </div>
-                                                <span className="text-sm font-black text-white">+{Math.max(0, backendVerifiedXp - 20)} XP</span>
-                                            </div>
-                                            <div className="flex justify-between items-center">
-                                                <div className="flex items-center gap-2">
-                                                    <div className="w-6 h-6 rounded-full bg-blue-500/20 flex items-center justify-center border border-blue-500/30">
-                                                        <TrendingUp className="w-3 h-3 text-blue-400" />
-                                                    </div>
-                                                    <span className="text-white font-black uppercase text-xs tracking-widest">Bonus</span>
-                                                </div>
-                                                <span className="text-sm font-black text-white">+20 XP</span>
-                                            </div>
+                                        <div className="mb-6 border-b border-border-subtle pb-6">
                                             <div className="flex justify-between items-center pt-3 border-t border-border-subtle/50">
                                                 <span className="text-text-secondary font-black uppercase text-xs tracking-widest">Total</span>
                                                 <span className="text-xl font-black text-brand-primary drop-shadow-[0_0_10px_rgba(250,204,21,0.3)]">
@@ -1122,4 +1124,18 @@ export default function QuizArena({
             )}
         </div>
     );
+}
+
+export default function QuizArena(props: QuizArenaProps) {
+    if (props.previewOnly && props.topic && props.quizType !== 'mistakes') {
+        return <div key={`topic-${props.topic.code || props.topic.id}`}><V2TopicPracticeArena topic={props.topic}
+            apiBase={props.apiBase ?? API_BASE}
+            onBack={props.onBack} onQuizComplete={props.onQuizComplete} /></div>;
+    }
+    if (!props.previewOnly && !props.topic && props.chapter && props.quizType !== 'mistakes') {
+        return <div key={`chapter-${props.chapter.code || props.chapter.id}`}><V2TopicPracticeArena chapter={props.chapter}
+            apiBase={props.apiBase ?? API_BASE}
+            onBack={props.onBack} onQuizComplete={props.onQuizComplete} /></div>;
+    }
+    return <LegacyQuizArena {...props} />;
 }

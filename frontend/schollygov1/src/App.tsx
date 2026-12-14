@@ -1,4 +1,5 @@
-import React, { useState, useEffect, Suspense, lazy, useRef } from 'react';
+import { API_BASE } from './config/api';
+import React, { useState, useEffect, useLayoutEffect, Suspense, lazy, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   LayoutDashboard, BookOpen, ScrollText, Map, TrendingUp, Play, Bell,
@@ -9,9 +10,18 @@ import { Logo } from './components/ui/Logo';
 import { useAuthStore } from './stores/auth';
 import { useAppStore } from './stores/appStore';
 import PWAInstallBanner from './components/ui/PWAInstallBanner';
+import { PwaUpdates, useDeferUpdate } from './components/ui/PwaUpdates';
+import StudyPageLoader from './components/ui/StudyPageLoader';
+import { AuthLayout } from './components/layout/AuthLayout';
+import { Card } from './components/ui/Card';
+import { normalizeUsername } from './utils/authForms';
+import { signupRecoveryKey, hasPendingSignupRecovery, setPendingSignupRecovery } from './utils/signupRecovery';
+import { Button } from './components/ui/Button';
 
 const Dashboard = lazy(() => import('./views/dashboard/Dashboard'));
 const LoginView = lazy(() => import('./views/auth/LoginView'));
+const RecoveryModal = lazy(() => import('./components/ui/RecoveryModal').then(module => ({ default: module.RecoveryModal })));
+const SecurityDialog = lazy(() => import('./views/dashboard/AccountSecurity').then(module => ({ default: module.SecurityDialog })));
 const SignupView = lazy(() => import('./views/auth/SignupView'));
 const ChapterView = lazy(() => import('./views/learning/ChapterView'));
 const ChapterDetailView = lazy(() => import('./views/learning/ChapterDetailView'));
@@ -22,13 +32,108 @@ const DesignSystemView = lazy(() => import('./views/internal/DesignSystemView'))
 import { Sidebar } from './components/layout/Sidebar';
 import { TopNavbar } from './components/layout/TopNavbar';
 
+const routes = ['dashboard', 'profile', 'analytics', 'login', 'signup', 'recover-pin', 'chapterview', 'chapterdetail', 'quiz', 'design-system'] as const;
+type Route = typeof routes[number];
+
+function resolveRoute(requested: Route, signedIn: boolean): Route {
+  if (requested === 'signup' || requested === 'recover-pin') return requested;
+  if (!signedIn) return 'login';
+  return requested === 'login' ? 'dashboard' : requested;
+}
+
 export default function App() {
-  const { user, isLoading, logout, fetchUser } = useAuthStore();
-  const [currentRoute, setCurrentRoute] = useState(() => {
+  const { resumeStatus, logoutPending, offline, isLoading, restoreFailed, signOut } = useAuthStore();
+  // Unmount all private routes, including dialogs and unsaved form state, before retrying logout.
+  if (logoutPending) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-bg-app p-6 text-text-primary">
+        <div className="max-w-md space-y-4 text-center">
+          <h1 className="text-2xl font-black">Server sign-out pending</h1>
+          <p role="status" className="text-text-secondary">
+            This app is locked. {isLoading ? 'Finishing sign-out…' : offline
+              ? 'Reconnect to finish signing out before anyone can sign in.'
+              : 'The server has not confirmed sign-out. Retry before signing in again.'}
+          </p>
+          <Button onClick={() => void signOut()} isLoading={isLoading}>Retry</Button>
+        </div>
+      </main>
+    );
+  }
+  return (
+    <PwaUpdates blocked={isLoading || restoreFailed || offline || !!resumeStatus}>
+      <AppRoutes />
+      {(resumeStatus || (offline && !isLoading && !restoreFailed)) && <ResumeDialog />}
+    </PwaUpdates>
+  );
+}
+
+function ResumeDialog() {
+  const { resumeStatus, checkResume, signOut, offline, user, restoreSession } = useAuthStore();
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const node = dialog.current!;
+    node.showModal();
+    return () => node.close();
+  }, []);
+
+  return (
+    <dialog ref={dialog} aria-labelledby="resume-title" onCancel={event => event.preventDefault()}
+      className="m-auto w-11/12 max-w-md rounded-2xl border border-border-subtle bg-bg-surface p-6 text-center text-text-primary backdrop:bg-bg-app">
+      <h1 id="resume-title" aria-live="polite" className="text-xl font-black">
+        {offline ? 'You’re offline' : resumeStatus === 'checking' ? 'Checking your session…' : 'Could not verify your session'}
+      </h1>
+      {(offline || resumeStatus === 'failed') && (
+        <>
+          <p role="alert" className="my-4 text-sm text-text-secondary">Your page is paused. Check your connection and try again.</p>
+          <div className="flex flex-wrap justify-center gap-2">
+            <Button onClick={() => void (user ? checkResume() : restoreSession())}>Retry</Button>
+            {user && <Button variant="ghost" onClick={() => void signOut()}>Sign Out</Button>}
+          </div>
+        </>
+      )}
+    </dialog>
+  );
+}
+
+function AppRoutes() {
+  const { user, isLoading, offline, restoreFailed, restoreSession, logout, signOut, fetchUser } = useAuthStore();
+  const [requestedRoute, setCurrentRoute] = useState<Route>(() => {
     if (window.location.pathname === '/design-system') return 'design-system';
-    return (localStorage.getItem('token') || sessionStorage.getItem('token')) ? 'dashboard' : 'login';
+    return 'dashboard';
   });
-  const [prefilledMobile, setPrefilledMobile] = useState('');
+  // Keep the intended route while AuthProvider validates the cookie, including retries.
+  const validatingSession = isLoading || restoreFailed;
+  const currentRoute = validatingSession ? requestedRoute : resolveRoute(requestedRoute, Boolean(user));
+  const [isTransitioning, setIsTransitioning] = useState(false);
+  const marker = user?.signupRecoveryKey;
+  const pendingRecovery = !!marker && hasPendingSignupRecovery(marker);
+  useDeferUpdate(isTransitioning || pendingRecovery || currentRoute === 'signup'
+    || currentRoute === 'recover-pin' || currentRoute === 'quiz');
+  const [loginUsername, setLoginUsername] = useState('');
+  const [loginNotice, setLoginNotice] = useState('');
+  const [regeneratingFor, setRegeneratingFor] = useState('');
+  const [, refreshSignupRecovery] = useState(0);
+  useEffect(() => {
+    const refresh = (event: StorageEvent) => {
+      if (event.storageArea === localStorage) refreshSignupRecovery(value => value + 1);
+    };
+    window.addEventListener('storage', refresh);
+    return () => window.removeEventListener('storage', refresh);
+  }, []);
+
+  const previousRoute = useRef(currentRoute);
+
+  useLayoutEffect(() => {
+    if (isLoading || restoreFailed) {
+      setIsTransitioning(false);
+      return;
+    }
+    if (previousRoute.current === currentRoute) return;
+    previousRoute.current = currentRoute;
+    setIsTransitioning(true);
+    const timer = window.setTimeout(() => setIsTransitioning(false), 450);
+    return () => window.clearTimeout(timer);
+  }, [currentRoute, isLoading, restoreFailed]);
   const { 
     theme, toggleTheme,
     selectedSubject, setSelectedSubject,
@@ -41,6 +146,12 @@ export default function App() {
   const [selectedNextTopic, setSelectedNextTopic] = useState<any>(null);
   const [quizSettings, setQuizSettings] = useState<{ difficulty?: 'easy'|'medium'|'hard'|'adaptive', type?: 'practice'|'assignment'|'mistakes', assignmentId?: number }>({});
 
+  useEffect(() => {
+    useAppStore.setState({ chaptersCache: {}, selectedChapter: null, selectedSubject: 'math' });
+    setSelectedTopic(null);
+    setSelectedNextTopic(null);
+  }, [user?.id]);
+
   const mainRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -49,17 +160,10 @@ export default function App() {
     }
   }, [currentRoute, selectedSubject, selectedChapter]);
 
-  const API_BASE_URL = import.meta.env.VITE_API_URL || '';
 
   useEffect(() => {
-     if (!isLoading) {
-         if (!user && currentRoute !== 'login' && currentRoute !== 'signup') {
-             setCurrentRoute('login');
-         } else if (user && (currentRoute === 'login' || currentRoute === 'signup')) {
-             setCurrentRoute('dashboard');
-         }
-     }
-  }, [user, isLoading, currentRoute]);
+    if (currentRoute !== requestedRoute) setCurrentRoute(currentRoute);
+  }, [currentRoute, requestedRoute]);
 
   useEffect(() => {
      // Force dark theme until light theme is fine-tuned
@@ -68,7 +172,14 @@ export default function App() {
   }, []);
 
   const handleNavigation = (targetRoute: string, data?: any) => {
-    console.log('NAVIGATING TO', targetRoute, data);
+    if (targetRoute === 'recover-pin') {
+      const username = typeof data === 'string' ? data : user?.username || '';
+      setLoginUsername(normalizeUsername(username));
+      setLoginNotice('');
+      setCurrentRoute('recover-pin');
+      setIsMobileMenuOpen(false);
+      return;
+    }
     // Navigation Bridge: Catches legacy string emits from child views
     const routeDictionary: Record<string, string> = {
       'dashboard': 'dashboard',
@@ -94,13 +205,11 @@ export default function App() {
 
     const targetLower = targetRoute.toLowerCase();
     const mappedRouteName = routeDictionary[targetLower] || targetLower;
-    const validRoutes = ['dashboard', 'profile', 'analytics', 'login', 'signup', 'chapterview', 'chapterdetail', 'quiz', 'design-system'];
-    
-    if (validRoutes.includes(mappedRouteName)) {
-      setCurrentRoute(mappedRouteName);
+    const route = routes.find(candidate => candidate === mappedRouteName);
+    if (route) {
+      setCurrentRoute(route);
     } else {
       // Dynamic Subject Fallback: treat any unknown route as a subject name
-      setPrefilledMobile(mappedRouteName);
       setSelectedSubject(mappedRouteName);
       setCurrentRoute('chapterview');
     }
@@ -108,56 +217,110 @@ export default function App() {
     setIsMobileMenuOpen(false);
   };
 
-  const handleLogout = () => {
-    localStorage.removeItem('access_token');
-    localStorage.removeItem('token');
-    logout();
+  const returnToLogin = (username = '', notice = '') => {
+    setLoginUsername(username);
+    setLoginNotice(notice);
     setCurrentRoute('login');
     setIsMobileMenuOpen(false);
   };
 
+  const openDashboard = () => {
+    setLoginUsername('');
+    setLoginNotice('');
+    setCurrentRoute('dashboard');
+  };
+
+  const handleLogout = () => { void signOut(); };
+
   if (isLoading) {
+    return <StudyPageLoader />;
+  }
+
+  if (restoreFailed) {
     return (
-      <div className="min-h-screen bg-black flex items-center justify-center">
-        <div className="w-8 h-8 border-4 border-voltage-yellow border-t-transparent rounded-full animate-spin"></div>
-      </div>
+      <main className="flex min-h-screen items-center justify-center bg-bg-app p-6 text-text-primary">
+        <div className="max-w-md space-y-4 text-center">
+          <h1 className="text-2xl font-black">{offline ? 'You’re offline' : 'Could not verify your session'}</h1>
+          <p role="alert" className="text-text-secondary">
+            {offline ? 'Connect to the internet to open SchollyGo, then retry.' : 'Check your connection and retry. If the server is busy, try again in a moment.'}
+          </p>
+          <Button onClick={() => void restoreSession()}>Retry</Button>
+          <Button variant="ghost" onClick={handleLogout}>Sign Out</Button>
+        </div>
+      </main>
     );
   }
 
 
+  const LoadingFallback = <StudyPageLoader />;
 
-  const LoadingFallback = (
-    <div className="min-h-screen bg-black flex items-center justify-center">
-      <div className="w-8 h-8 border-4 border-voltage-yellow border-t-transparent rounded-full animate-spin"></div>
-    </div>
-  );
-
-  if (currentRoute === 'login') {
+  if (user && marker && currentRoute !== 'signup' && pendingRecovery) {
+    const username = user.username;
     return (
-      <Suspense fallback={LoadingFallback}>
-        <LoginView 
-          apiBase={API_BASE_URL}
-          prefilledMobile={prefilledMobile}
-          onLoginSuccess={() => setCurrentRoute('dashboard')}
-          onNavigate={handleNavigation}
-        />
-      </Suspense>
+      <AuthLayout tagline="YOUR ACCOUNT RECOVERY">
+        <Card className="space-y-4">
+          <h1 className="text-2xl font-black">Finish setting up account recovery</h1>
+          <p className="text-sm text-text-secondary">Generate a replacement recovery code with your current PIN. Save it and acknowledge it to continue to the dashboard.</p>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" onClick={() => setRegeneratingFor(username)}>Generate New Recovery Code</Button>
+            <Button type="button" variant="ghost" onClick={handleLogout}>Sign Out</Button>
+          </div>
+          <Suspense fallback={LoadingFallback}>
+            {regeneratingFor === username && (
+              <SecurityDialog key={username} action="recovery-code" apiBase={API_BASE} username={username}
+                onClose={() => setRegeneratingFor('')}
+                onRecoveryAcknowledged={() => {
+                  setPendingSignupRecovery(marker, false);
+                  setRegeneratingFor('');
+                  openDashboard();
+                }} />
+            )}
+          </Suspense>
+        </Card>
+      </AuthLayout>
+    );
+  }
+
+  if (currentRoute === 'recover-pin' || currentRoute === 'login') {
+    return (
+      <>
+        <Suspense fallback={LoadingFallback}>
+          <LoginView
+            apiBase={API_BASE}
+            prefilledUsername={loginUsername}
+            notice={loginNotice}
+            onLoginSuccess={openDashboard}
+            onNavigate={handleNavigation}
+          />
+          {currentRoute === 'recover-pin' && (
+            <RecoveryModal
+              apiBase={API_BASE}
+              initialUsername={loginUsername}
+              onClose={() => setCurrentRoute(user ? 'profile' : 'login')}
+              onReturnToLogin={async (username, confirmed = true) => {
+                if (confirmed) setPendingSignupRecovery(await signupRecoveryKey(username), false);
+                returnToLogin(username, confirmed ? 'PIN reset. Sign in with your new PIN.' : '');
+              }}
+            />
+          )}
+        </Suspense>
+        {isTransitioning && <StudyPageLoader overlay />}
+      </>
     );
   }
 
   if (currentRoute === 'signup') {
     return (
-      <Suspense fallback={LoadingFallback}>
-        <SignupView 
-          apiBase={import.meta.env.VITE_API_URL} 
-          onSignupSuccess={() => setCurrentRoute('dashboard')}
-          onToggleLogin={(mobile) => {
-            setPrefilledMobile(mobile || '');
-            setCurrentRoute('login');
-          }}
-          onNavigate={setCurrentRoute}
-        />
-      </Suspense>
+      <>
+        <Suspense fallback={LoadingFallback}>
+          <SignupView
+            apiBase={API_BASE}
+            onContinueToDashboard={openDashboard}
+            onToggleLogin={returnToLogin}
+          />
+        </Suspense>
+        {isTransitioning && <StudyPageLoader overlay />}
+      </>
     );
   }
 
@@ -166,12 +329,11 @@ export default function App() {
       case 'design-system':
         return <DesignSystemView />;
       case 'dashboard':
-        return <Dashboard apiBase={API_BASE_URL} onNavigate={handleNavigation} />;
+        return <Dashboard apiBase={API_BASE} onNavigate={handleNavigation} />;
       case 'chapterview':
         return (
           <ChapterView 
-             apiBase={API_BASE_URL} 
-             onLogout={handleLogout} 
+             apiBase={API_BASE}
              onNavigate={handleNavigation}
              onViewChapter={(chapter) => {
                setSelectedChapter(chapter);
@@ -183,7 +345,7 @@ export default function App() {
         return (
           <ChapterDetailView
             chapter={selectedChapter}
-            apiBase={API_BASE_URL}
+            apiBase={API_BASE}
             onBack={() => setCurrentRoute('chapterview')}
             onStartQuiz={(topic, nextTopic) => {
               setSelectedTopic(topic);
@@ -198,7 +360,8 @@ export default function App() {
           <QuizArena
             chapter={selectedChapter}
             topic={selectedTopic}
-            apiBase={API_BASE_URL}
+            previewOnly={Boolean(selectedTopic)}
+            apiBase={API_BASE}
             onBack={() => {
               setCurrentRoute('chapterdetail');
             }}
@@ -221,10 +384,9 @@ export default function App() {
               setCurrentRoute('quiz');
             }}
             onQuizComplete={(result) => {
-              console.log('Quiz finished', result);
               fetchUser(); // Refresh user data
               
-              if (selectedChapter) {
+              if (selectedChapter && !selectedTopic) {
                  const prevAttempts = selectedChapter.attempts || 0;
                  const newAttempts = prevAttempts + 1;
                  const prevAcc = selectedChapter.accuracy || 0;
@@ -253,10 +415,15 @@ export default function App() {
         );
 
       case 'analytics':
-        return <AnalyticsView apiBase={API_BASE_URL} onNavigate={handleNavigation} />;
+        return <AnalyticsView apiBase={API_BASE} onNavigate={handleNavigation} />;
       case 'profile':
         return (
-          <ProfileView apiBase={API_BASE_URL} onNavigate={handleNavigation} />
+          <ProfileView apiBase={API_BASE} onNavigate={handleNavigation}
+            isSigningOut={isLoading} onSignOut={handleLogout}
+            onPinChanged={username => {
+              logout();
+              returnToLogin(username, 'PIN changed. Sign in with your new PIN.');
+            }} />
         );
       default:
         return (
@@ -283,7 +450,7 @@ export default function App() {
   // Derive player stats for the TopNavbar
   const playerStats = {
     id: user?.username || user?.fullName || 'Player One',
-    avatar: user?.avatar_seed ? (user.avatar_seed.startsWith('http') ? user.avatar_seed : `https://api.dicebear.com/7.x/avataaars/svg?seed=${user.avatar_seed}&backgroundColor=1A1A1A`) : `https://api.dicebear.com/7.x/avataaars/svg?seed=player_one&backgroundColor=1A1A1A`,
+    avatar: user?.avatar_url || '',
     streak: user?.current_streak ?? user?.streak ?? 0,
     xp: user?.total_xp ?? user?.xp ?? user?.score ?? 0,
   };
@@ -328,11 +495,7 @@ export default function App() {
               transition={{ duration: 0.25, ease: "easeOut" }}
               className="h-full w-full"
             >
-              <Suspense fallback={
-                <div className="flex h-full items-center justify-center">
-                  <div className="w-8 h-8 border-4 border-voltage-yellow border-t-transparent rounded-full animate-spin"></div>
-                </div>
-              }>
+              <Suspense fallback={<StudyPageLoader overlay />}>
                 {renderContent()}
               </Suspense>
             </motion.div>
@@ -361,6 +524,7 @@ export default function App() {
           })}
         </div>
       </div>
+      {isTransitioning && <StudyPageLoader overlay />}
     </div>
   );
 }

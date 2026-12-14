@@ -13,7 +13,7 @@ export interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
 }
 
 export const Input = React.forwardRef<HTMLInputElement, InputProps>(
-  ({ className = '', label, errorText, success, icon, iconPosition = 'left', helperText, disabled, id, containerRef, ...props }, ref) => {
+  ({ className = '', label, errorText, success, icon, iconPosition = 'left', helperText, disabled, id, containerRef, 'aria-describedby': describedBy, ...props }, ref) => {
     
     const baseInput = 'w-full text-sm rounded-input block transition-all duration-300 outline-none placeholder-slate-500 border-2 shadow-inner';
     
@@ -34,6 +34,8 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
     }
 
     const inputId = id || (label ? `input-${label.toLowerCase().replace(/\s+/g, '-')}` : undefined);
+
+    const errorId = inputId && errorText ? `${inputId}-error` : undefined;
 
     return (
       <div className={`w-full ${className}`}>
@@ -64,6 +66,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
             id={inputId}
             disabled={disabled}
             aria-invalid={!!errorText}
+            aria-describedby={[describedBy, errorId].filter(Boolean).join(' ') || undefined}
             className={`${baseInput} ${padding} ${stateClasses}`}
             {...props}
           />
@@ -77,6 +80,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
 
         {errorText && (
           <p
+            id={errorId}
             role="alert"
             aria-live="assertive"
             aria-atomic="true"

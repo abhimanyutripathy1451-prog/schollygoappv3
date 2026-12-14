@@ -17,9 +17,11 @@ export interface SubjectCard {
     total_chapters?: number;
     total_xp?: number;
     curriculum_medium?: string;
+    accuracy?: import('../utils/accuracy').AccuracySummary;
 }
 
 export interface User {
+    signupRecoveryKey?: string;
     id: string | number;
     username: string;
     fullName: string;
@@ -28,15 +30,17 @@ export interface User {
     curriculum_code?: string;
     grade?: string;
     school_name?: string;
-    parent_name?: string;
-    parent_mobile?: string;
     xp: number;
+    total_xp?: number;
     avatar: string;
+    avatar_seed?: string;
+    avatar_url?: string;
     rankTitle: string;
     level?: number;
     nextLevelXp?: number;
     xpWithinLevel?: number;
     progress?: number;
     streak: number;
+    current_streak?: number;
 }
 

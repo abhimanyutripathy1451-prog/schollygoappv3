@@ -1,3 +1,4 @@
+import { API_BASE } from '../../config/api';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAuthStore } from '../../stores/auth';
 import { Logo } from '../../components/ui/Logo';
@@ -15,6 +16,7 @@ import { Button } from '../../components/ui/Button';
 import { AvatarContainer } from '../../components/ui/AvatarContainer';
 import { MidnightSkeleton } from '../../components/ui/MidnightSkeleton';
 import { useReducedMotion, motion } from 'motion/react';
+import { recentAccuracyLabel } from '../../utils/accuracy';
 
 interface DashboardProps {
     apiBase?: string;
@@ -32,94 +34,72 @@ export interface UnifiedNotice {
     isBackend?: boolean;
 }
 
-export default function Dashboard({ apiBase = import.meta.env.VITE_API_URL || '', onNavigate }: DashboardProps) {
-    const { user: authUser, updateUser } = useAuthStore();
+export default function Dashboard({ apiBase = API_BASE, onNavigate }: DashboardProps) {
+    const { user: authUser, updateUser, authenticatedFetch } = useAuthStore();
     const shouldReduceMotion = useReducedMotion();
 
     const [subjects, setSubjects] = useState<SubjectCard[]>([]);
-    const [isLoading, setIsLoading] = useState(false);
+    const [isLoading, setIsLoading] = useState(true);
     const [fetchError, setFetchError] = useState<string | null>(null);
-    const [liveProfile, setLiveProfile] = useState<any>(null);
+    const [dashboardGreeting, setDashboardGreeting] = useState<any>(null);
+    const [curriculum, setCurriculum] = useState<any>(null);
+    const [overallProgress, setOverallProgress] = useState<any>(null);
+    const [rewards, setRewards] = useState<any>(null);
     const [activeNotice, setActiveNotice] = useState<any>(null);
-    const [dismissedNoticeIds, setDismissedNoticeIds] = useState<Set<string>>(() => {
-        try {
-            const stored = sessionStorage.getItem('dismissed_notices');
-            return stored ? new Set(JSON.parse(stored)) : new Set();
-        } catch {
-            return new Set();
-        }
-    });
+    const [dismissedNoticeIds, setDismissedNoticeIds] = useState(() => new Set<string>());
 
-    const getToken = () => localStorage.getItem('access_token') || localStorage.getItem('token') || sessionStorage.getItem('access_token') || sessionStorage.getItem('token') || '';
-
-    const fetchProfile = async () => {
-        const userId = authUser?.id || authUser?.user_id;
-        if (!userId) return;
-
-        try {
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 8000);
-            const res = await fetch(`${apiBase}/auth/profile/${userId}`, {
-                headers: { Authorization: `Bearer ${getToken()}` },
-                signal: controller.signal
-            });
-            clearTimeout(timeoutId);
-            if (res.ok) {
-                const data = await res.json();
-                setLiveProfile(data);
-                updateUser(data);
-            } else {
-                throw new Error("Failed to load profile data.");
-            }
-        } catch (err: any) {
-            // We can gracefully let the profile remain null or fallback to authUser local state
-            // Supressing error log to avoid noise when backend is not connected
-        }
-    };
-
-    const fetchSubjects = async () => {
-        const curriculumCode = liveProfile?.curriculum_code || authUser?.curriculum_code;
-        const grade = liveProfile?.grade || authUser?.grade;
-
-        if (!curriculumCode) {
-            setFetchError('Curriculum not set. Please check your profile settings.');
-            return;
-        }
-
+    const fetchDashboard = async () => {
         setIsLoading(true);
         setFetchError(null);
 
         try {
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 10000);
-            const url = `${apiBase}/curriculum/subjects?curriculum_code=${encodeURIComponent(curriculumCode)}`;
-            const res = await fetch(url, {
-                headers: { Authorization: `Bearer ${getToken()}` },
-                signal: controller.signal
+            const res = await authenticatedFetch(`${apiBase}/dashboard`, {
+                headers: { 'x-local-hour': String(new Date().getHours()) },
+                signal: AbortSignal.timeout(10000)
             });
-            clearTimeout(timeoutId);
 
             if (!res.ok) {
                 throw new Error(`Server responded with ${res.status}`);
             }
 
-            const data: any[] = await res.json();
-            setSubjects(data.map((s) => {
-                const translations = typeof s.name_translations === 'string' ? JSON.parse(s.name_translations) : (s.name_translations || {});
+            const data = await res.json();
+            if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Unexpected dashboard response');
+            const items: any[] = data.subjects;
+            if (!Array.isArray(items)) throw new Error('Unexpected dashboard subjects');
+            setDashboardGreeting(data.greeting || null);
+            setCurriculum(data.curriculum || null);
+            setOverallProgress(data.overall_progress || null);
+            setRewards(data.rewards || null);
+            setActiveNotice(data.active_notice || null);
+            updateUser({
+                ...(data.greeting?.display_name !== undefined ? { fullName: data.greeting.display_name } : {}),
+                ...(data.greeting?.username !== undefined ? { username: data.greeting.username } : {}),
+                ...(data.greeting?.avatar_url !== undefined ? { avatar_url: data.greeting.avatar_url } : {}),
+                ...(data.curriculum?.code !== undefined ? { curriculum_code: data.curriculum.code } : {}),
+                ...(data.curriculum?.grade !== undefined ? { grade: data.curriculum.grade } : {}),
+                ...(data.rewards?.total_xp !== undefined ? { xp: data.rewards.total_xp } : {}),
+                ...(data.rewards?.current_streak !== undefined ? { streak: data.rewards.current_streak } : {})
+            });
+            setSubjects(items.map((s) => {
+                let translations = s.name_translations || {};
+                if (typeof translations === 'string') {
+                    try { translations = JSON.parse(translations); } catch { translations = {}; }
+                }
                 return {
-                    id: s.subject_code || s.id,
+                    id: s.code,
                     name: s.name || translations.en || 'Subject',
                     name_translations: translations,
                     icon: s.icon_class,
                     progress: Number(s.progress ?? 0),
-                    chapters_completed: Number(s.chapters_completed ?? 0),
-                    total_chapters: Number(s.total_chapters ?? 0),
-                    total_xp: Number(s.total_xp ?? 0),
+                    chapters_completed: s.chapters_completed == null ? undefined : Number(s.chapters_completed),
+                    total_chapters: s.total_chapters == null ? undefined : Number(s.total_chapters),
+                    total_xp: s.total_xp == null ? undefined : Number(s.total_xp),
                     curriculum_medium: s.curriculum_medium,
+                    accuracy: s.accuracy,
                 };
             }));
         } catch (err: any) {
-            setFetchError("Unable to load subjects at the moment. Please check your connection or try again later.");
+            setFetchError('Unable to load the dashboard. Please try again later.');
             setSubjects([]);
         } finally {
             setIsLoading(false);
@@ -127,91 +107,41 @@ export default function Dashboard({ apiBase = import.meta.env.VITE_API_URL || ''
     };
 
 
-    const fetchNotice = async () => {
-        try {
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 8000);
-            
-            const currentHour = new Date().getHours().toString();
-            
-            const res = await fetch(`${apiBase}/api/v2/notices/active`, {
-                headers: { 
-                    Authorization: `Bearer ${getToken()}`,
-                    'x-local-hour': currentHour 
-                },
-                signal: controller.signal
-            });
-            clearTimeout(timeoutId);
-            
-            if (res.ok) {
-                const data = await res.json();
-                setActiveNotice(data);
-            }
-        } catch (err) {
-            console.error('Failed to fetch notices:', err);
-        }
-    };
-
     const handleDismissNotice = async (notice: UnifiedNotice) => {
         const newDismissed = new Set(dismissedNoticeIds);
         newDismissed.add(notice.id);
         setDismissedNoticeIds(newDismissed);
-        sessionStorage.setItem('dismissed_notices', JSON.stringify(Array.from(newDismissed)));
         setCurrentNoticeIdx(0); // Safely reset index
 
-        if (notice.isBackend) {
-            try {
-                await fetch(`${apiBase}/api/v2/notices/${notice.id}/dismiss`, {
-                    method: 'POST',
-                    headers: { Authorization: `Bearer ${getToken()}` },
-                });
-                setActiveNotice(null);
-            } catch (err) {
-                console.error('Failed to dismiss backend notice:', err);
-            }
-        }
+        if (notice.isBackend) setActiveNotice(null);
     };
 
     useEffect(() => {
-        const init = async () => {
-            await fetchProfile();
-            await fetchSubjects();
-            await fetchNotice();
-        };
-        init();
+        fetchDashboard();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [authUser?.id]);
 
     // Backend's Gamification Math Engine comes mapped directly from profile
     const player = useMemo(() => {
-        const currentXp = liveProfile?.total_xp ?? authUser?.xp ?? authUser?.score ?? 0;
-
-        const displayId = liveProfile?.nickname || liveProfile?.username || authUser?.username || authUser?.fullName || 'player_one';
-        const customAvatar = liveProfile?.avatar_seed || authUser?.avatar || authUser?.avatarSeed || authUser?.avatar_seed;
-
-        let avatarUrl = `https://api.dicebear.com/7.x/avataaars/svg?seed=${displayId}&backgroundColor=1A1A1A`;
-        if (customAvatar) {
-            avatarUrl = (customAvatar.startsWith('http://') || customAvatar.startsWith('https://'))
-                ? customAvatar
-                : `https://api.dicebear.com/7.x/avataaars/svg?seed=${customAvatar}&backgroundColor=1A1A1A`;
-        }
-
-        const xpInLevel = liveProfile?.xpWithinLevel ?? currentXp;
-        const targetXp = liveProfile?.next_level_xp ?? 2000;
+        const currentXp = rewards?.total_xp ?? authUser?.xp ?? 0;
+        const displayId = dashboardGreeting?.display_name || authUser?.fullName || authUser?.username || 'Player';
+        const playerAvatarUrl = dashboardGreeting?.avatar_url || authUser?.avatar_url || '';
+        const xpInLevel = rewards?.xp_within_rank ?? currentXp;
+        const targetXp = rewards?.next_rank_xp ?? 0;
         const computedProgress = targetXp > 0 ? Math.min(100, Math.max(0, (xpInLevel / targetXp) * 100)) : 0;
 
         return {
             id: displayId,
-            avatar: avatarUrl,
-            level: liveProfile?.computed_level || 1,
-            rankTitle: getRankTitle(liveProfile?.computed_level || authUser?.level || 1),
+            avatar: playerAvatarUrl,
+            level: rewards?.rank_level ?? authUser?.level ?? 1,
+            rankTitle: rewards?.rank_title || getRankTitle(rewards?.rank_level || authUser?.level || 1),
             xp: currentXp,
             nextLevelXp: targetXp,
             xpWithinLevel: xpInLevel,
             progress: computedProgress,
-            streak: liveProfile?.current_streak ?? authUser?.streak ?? authUser?.current_streak ?? 0,
+            streak: rewards?.current_streak ?? authUser?.streak ?? 0,
         };
-    }, [liveProfile, authUser]);
+    }, [dashboardGreeting, rewards, authUser]);
 
     const [animatedProgress, setAnimatedProgress] = useState(0);
 
@@ -224,16 +154,18 @@ export default function Dashboard({ apiBase = import.meta.env.VITE_API_URL || ''
     }, [player.progress]);
 
     const averageMastery = useMemo(() => {
+        if (overallProgress?.average_mastery !== undefined) return Number(overallProgress.average_mastery);
         if (!subjects || subjects.length === 0) return 0;
         return Math.round(subjects.reduce((acc, sub) => acc + (sub.progress || 0), 0) / subjects.length);
-    }, [subjects]);
+    }, [subjects, overallProgress]);
 
-    const greeting = useMemo(() => {
+    const localGreeting = useMemo(() => {
         const hour = new Date().getHours();
         if (hour < 12) return { text: "Good morning", icon: "☀️" };
         if (hour < 18) return { text: "Good afternoon", icon: "✨" };
         return { text: "Good evening", icon: "🌙" };
     }, []);
+    const greeting = { text: dashboardGreeting?.text || localGreeting.text, icon: localGreeting.icon };
 
     const unifiedQueue = useMemo(() => {
         const queue: UnifiedNotice[] = [];
@@ -252,48 +184,8 @@ export default function Dashboard({ apiBase = import.meta.env.VITE_API_URL || ''
             });
         }
 
-        // Priority 2: Onboarding
-        if (player.xp === 0 && !dismissedNoticeIds.has('local-onboarding-zero-xp')) {
-            queue.push({
-                id: 'local-onboarding-zero-xp',
-                message: `🎯 Welcome to SchollyGo! Take your first practice quiz to establish your baseline and earn your first XP.`,
-                priority: 2,
-                sticky: true
-            });
-        } else {
-            // Priority 3 / 4: Nudges and Streaks
-            if (!dismissedNoticeIds.has('local-mastery-reminder')) {
-                queue.push({
-                    id: 'local-mastery-reminder',
-                    message: `💡 Every master was once a beginner! Don't forget to correct your mistakes by revisiting the Weakness Deck.`,
-                    priority: 4,
-                    sticky: false
-                });
-            }
-
-            if (player.streak > 0) {
-                if (!dismissedNoticeIds.has('local-streak-epic')) {
-                    queue.push({
-                        id: 'local-streak-epic',
-                        message: `🔥 Keep the fire burning! You are on an epic ${player.streak}-day streak!`,
-                        priority: 3,
-                        sticky: false
-                    });
-                }
-            } else {
-                if (!dismissedNoticeIds.has('local-streak-start')) {
-                    queue.push({
-                        id: 'local-streak-start',
-                        message: `🔥 Start your streak today! Consistency is the key to mastery.`,
-                        priority: 3,
-                        sticky: false
-                    });
-                }
-            }
-        }
-
         return queue.sort((a, b) => a.priority - b.priority);
-    }, [activeNotice, player.xp, player.streak, dismissedNoticeIds]);
+    }, [activeNotice, dismissedNoticeIds]);
 
     const [currentNoticeIdx, setCurrentNoticeIdx] = useState(0);
     const [isNoticePaused, setIsNoticePaused] = useState(false);
@@ -325,7 +217,7 @@ export default function Dashboard({ apiBase = import.meta.env.VITE_API_URL || ''
             <div className="p-4 pb-28 md:p-8 max-w-5xl mx-auto space-y-6 w-full flex-1">
                 {/* Greeting Section */}
                 <div className="mt-2 md:mt-4 mb-6">
-                    {isLoading && !liveProfile ? (
+                    {isLoading && !dashboardGreeting ? (
                         <div className="flex items-center gap-4">
                             <div className="flex flex-col gap-2">
                                 <MidnightSkeleton className="h-8 w-48" />
@@ -354,6 +246,8 @@ export default function Dashboard({ apiBase = import.meta.env.VITE_API_URL || ''
                             <MidnightSkeleton className="h-24 rounded-[2.5rem]" />
                         </div>
                     </div>
+                ) : fetchError ? (
+                    <div role="alert" className="rounded-2xl border border-semantic-error/30 bg-semantic-error/10 p-5 text-semantic-error">{fetchError}</div>
                 ) : (
                     <div className="space-y-6">
                         {/* Primary Daily Goal */}
@@ -474,7 +368,7 @@ export default function Dashboard({ apiBase = import.meta.env.VITE_API_URL || ''
                         <h3 className="text-2xl font-black text-text-primary tracking-tight flex items-center gap-2 mb-1">
                             <Swords className="w-6 h-6 text-brand-primary fill-brand-primary"/> My Arsenal
                         </h3>
-                        <p className="text-sm text-text-secondary font-bold">Displaying subjects as per your board curriculum.</p>
+                        <p className="text-sm text-text-secondary font-bold">{curriculum?.name ? `Subjects for ${curriculum.name}` : 'Your subjects'}</p>
                     </div>
 
                     <div className="grid grid-cols-1 gap-4 relative z-10">
@@ -482,18 +376,20 @@ export default function Dashboard({ apiBase = import.meta.env.VITE_API_URL || ''
                             Array.from({ length: 3 }).map((_, i) => (
                                 <MidnightSkeleton key={i} className="w-full h-24 rounded-[2rem]" />
                             ))
+                        ) : fetchError ? (
+                            <div role="alert" className="col-span-1 text-center text-semantic-error py-8">{fetchError}</div>
                         ) : subjects.length > 0 ? (
                             subjects.map((sub, idx) => (
                                 <Card
                                     variant="interactive"
                                     key={sub.id}
-                                    onClick={() => onNavigate('chapterview', sub.name)}
+                                    onClick={() => onNavigate('chapterview', sub.id)}
                                     className="w-full flex flex-col gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2 focus-visible:ring-offset-bg-app"
                                     tabIndex={0}
                                     onKeyDown={(e) => {
                                         if (e.key === 'Enter' || e.key === ' ') {
                                             e.preventDefault();
-                                            onNavigate('chapterview', sub.name);
+                                            onNavigate('chapterview', sub.id);
                                         }
                                     }}
                                 >
@@ -519,14 +415,15 @@ export default function Dashboard({ apiBase = import.meta.env.VITE_API_URL || ''
                                     </div>
                                     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-2 pt-3 border-t border-white/5">
                                         {(() => {
-                                            const acc = Number(sub.progress) || 0;
+                                            const acc = sub.accuracy?.recent.evidence_sufficient
+                                                ? sub.accuracy.recent.accuracy_percentage || 0 : 0;
                                             let variant: 'active' | 'info' | 'default' = 'default';
                                             let struggleMessage = "Not Started";
                                             
                                             if (acc >= 70) {
                                                 variant = 'active';
                                                 struggleMessage = "Mastered";
-                                            } else if (acc > 0) {
+                                            } else if (sub.accuracy?.recent.evidence_sufficient) {
                                                 variant = 'info';
                                                 struggleMessage = "In Progress";
                                             }
@@ -540,7 +437,7 @@ export default function Dashboard({ apiBase = import.meta.env.VITE_API_URL || ''
                                         
                                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] sm:text-xs font-semibold text-text-secondary uppercase tracking-widest ml-auto justify-end">
                                             <span className="whitespace-nowrap flex items-center gap-1">
-                                                Mastery: <span className={(Number(sub.progress) || 0) >= 70 ? 'text-semantic-success' : (Number(sub.progress) || 0) >= 40 ? 'text-brand-primary' : 'text-semantic-error'}>{Math.round(Number(sub.progress) || 0)}%</span>
+                                                Recent accuracy: <span className="text-brand-primary">{recentAccuracyLabel(sub.accuracy)}</span>
                                             </span>
                                             
                                             {sub.total_chapters !== undefined && sub.total_chapters > 0 && (

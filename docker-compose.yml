@@ -1,11 +1,24 @@
 services:
+  session:
+    build:
+      context: ./frontend/schollygov1
+      target: session
+    restart: always
+    environment:
+      APP_ORIGIN: ${APP_ORIGIN:-https://app.schollygo.com}
+    volumes:
+      - sessions:/data
   frontend:
+    depends_on:
+      - session
     build:
       context: ./frontend/schollygov1
       dockerfile: Dockerfile
-      args:
-        VITE_API_URL: ${VITE_API_URL:?Set VITE_API_URL to your API base URL}
+    environment:
+      APP_ORIGIN: ${APP_ORIGIN:-https://app.schollygo.com}
     container_name: schollygo_frontend
     restart: always
     ports:
       - "127.0.0.1:3001:80"
+volumes:
+  sessions:

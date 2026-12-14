@@ -142,8 +142,8 @@ The gamification system leans heavily into the "Learning Arena" aesthetic. It fe
 
 # 10. Authentication Experience
 
-- **Login**: Mobile number entry -> Profile selection (Avatar based) -> 4-digit Passkey OTP.
-- **Signup**: Persona (Gamertag + Avatar) -> Curriculum (Board/Exam) -> Vault (Name, Mobile, Passkey, Invite Code).
+- **Login** uses a username and a six-digit PIN. Forgot PIN opens recovery with the username and recovery code.
+- **Signup** collects a username, avatar, school curriculum, name, registered mobile number, six-digit PIN and optional invite code. Automatic sign-in leads to recovery-code acknowledgement before Dashboard.
 - **Background**: Ambient glows over a subtle 3% opacity educational pattern.
 - **Card**: Highly rounded (`2.5rem`), dark surface, white subtle border.
 - **CTAs**: Thick, bold, uppercase Voltage Yellow buttons.
