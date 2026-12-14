@@ -12,6 +12,24 @@ Use Node.js 24 for the built-in SQLite session service. Run `npm.cmd ci` in `fro
 
 ## Deployment
 
+Use `develop` for changes. Run the checks under Verification, review the diff and merge approved changes into `master`. Tag accepted production commits with a unique version. The initial production baseline is `v3.0.0`. GitHub pushes alone do not run the VPS scripts.
+
+### Existing Ubuntu VPS
+
+Run from `/root/schollygoappv3` on the production master checkout with Bash, flock, Git, curl, Docker Compose and the existing .env. On first setup use `git pull --ff-only origin master` to install the scripts. Check `./verify.sh` before deploying.
+
+| Command | Effect |
+| --- | --- |
+| `./verify.sh` | Checks public HTTPS status and content type for the shell, catalog, signed-out session and two worker scripts. No sign-in or writes. |
+| `./deploy.sh` | Fast-forwards to origin/master, preserves running images, builds both services, checks Nginx, recreates both containers and checks production. Allow a brief interruption. |
+| `./rollback.sh` | Restores the previous image pair and Compose definition locally, then checks production. Git stays at the newer commit. Fix or revert the change on master before deploying again. |
+
+Use these commands for compatible frontend and session releases. Keep the same project name, volume, environment and service names. The scripts do not migrate or restore databases, change host Nginx or deploy the V2 API. Plan incompatible changes separately. Verify login, refresh, learning pages and logout with a test student after each release.
+
+The first deployment requires both existing services to be running. Rollback becomes available once a deployment reaches the replacement step. Image tags containing `backup-` and the metadata under `.git/schollygo-releases` must stay on the VPS. Preserve the session volume. Do not prune backup images or replace the checkout. If a build or Nginx check fails, the running services remain in place. If replacement fails, use `./rollback.sh` before another deployment. Public checks can also fail during upstream outages, so review service status before deciding to roll back. Recovery is manual.
+
+### Initial server configuration
+
 Set `APP_ORIGIN` in the root `.env` to the exact public HTTPS origin (default `https://app.schollygo.com`). Run `docker compose up --build` behind an HTTPS reverse proxy forwarding the site, including `/api/v2/`, to `127.0.0.1:3001`. Preserve the browser Origin header. Do not cache API responses or log query strings, cookies, credentials or bodies. Deploy the web and session services together. A static-only deployment cannot issue the session cookie. The previous `VITE_API_URL` setting is ignored.
 
 Nginx routes student API traffic to the private Node session service. The service calls `https://api.schollygo.com/api/v2` with the upstream Bearer credential. It accepts same-origin writes only. Use a single session service instance and retain the named SQLite volume across deployments. Restrict and encrypt the volume and backups because the database holds upstream credentials. Multiple independent stores would break global revocation.
