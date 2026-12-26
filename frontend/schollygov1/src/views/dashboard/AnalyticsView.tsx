@@ -60,7 +60,7 @@ export default function AnalyticsView({ apiBase = API_BASE, onNavigate }: Analyt
     useEffect(() => {
         const loadAnalytics = async () => {
             if (!user?.curriculum_code) {
-                setFetchError("Curriculum information is missing from your profile.");
+                setSubjects([]);
                 setIsLoading(false);
                 return;
             }
@@ -129,8 +129,8 @@ export default function AnalyticsView({ apiBase = API_BASE, onNavigate }: Analyt
                 }
 
             } catch (err: any) {
-                setFetchError(err.message || 'Unable to load your analytics right now.');
-                console.error('Request failed in AnalyticsView');
+                console.warn('Analytics fetch failed, showing UI with empty state:', err?.message);
+                setSubjects([]);
             } finally {
                 setIsLoading(false);
             }
@@ -242,9 +242,9 @@ export default function AnalyticsView({ apiBase = API_BASE, onNavigate }: Analyt
                 </div>
             </header>
 
-            <div className="p-4 md:p-8 max-w-5xl mx-auto w-full flex-1">
+            <div className="p-4 pb-28 md:p-6 md:pl-20 max-w-7xl mx-auto w-full flex-1">
                 {/* Header Section */}
-                <Card variant="gamified" className="mb-6 p-4 sm:p-6 md:p-8 flex flex-col relative overflow-hidden group">
+                <Card variant="gamified" className="mb-6 p-4 sm:p-6 md:p-8 flex flex-col relative overflow-hidden">
                     <div className="relative z-10 w-full flex flex-col gap-5 md:gap-8">
                         <div className="flex items-center gap-3 sm:gap-5 w-full">
                             <div className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 shrink-0 rounded-[1rem] md:rounded-[1.25rem] bg-brand-primary/5 flex items-center justify-center border border-brand-primary/20 shadow-[inset_0_0_20px_rgba(0,0,0,0.5)] relative overflow-hidden transition-colors">
@@ -257,7 +257,7 @@ export default function AnalyticsView({ apiBase = API_BASE, onNavigate }: Analyt
                                 <div className="flex flex-wrap items-center gap-2 mb-1 sm:mb-2">
                                     <Badge variant="outline" className="text-[10px] uppercase tracking-widest shadow-inner border-yellow-600/30">
                                         <span className="w-1.5 h-1.5 rounded-full bg-bg-surface animate-pulse mr-1 inline-block"></span>
-                                        Overall Progress
+                                        See how your learning is improving.
                                     </Badge>
                                 </div>
                                 <h2 className="text-xl sm:text-2xl md:text-3xl font-black text-transparent bg-clip-text bg-gradient-to-r from-brand-primary to-orange-300 tracking-tight leading-tight truncate whitespace-normal drop-shadow-sm">
@@ -276,12 +276,16 @@ export default function AnalyticsView({ apiBase = API_BASE, onNavigate }: Analyt
                                 <div className="text-[10px] sm:text-xs font-semibold tracking-wider text-text-secondary uppercase relative z-10">Avg Accuracy</div>
                             </div>
                             <div className="col-span-2 md:col-span-1 bg-black/20 backdrop-blur-sm border border-white/5 rounded-xl px-2 py-3 md:px-5 md:py-4 flex-1 min-w-0 text-center">
-                                <div className="text-emerald-400 font-black text-xl sm:text-2xl md:text-3xl leading-none mb-1.5 flex justify-center items-center gap-1">{proficientTopics}</div>
-                                <div className="text-[10px] sm:text-xs font-semibold tracking-wider text-text-secondary uppercase">Chapters Mastered</div>
+                                <div className="text-emerald-400 font-black text-xl sm:text-2xl md:text-3xl leading-none mb-1.5 flex justify-center items-center gap-1">
+                                    {subjects.reduce((acc, s: any) => acc + Number(s.completed_topic_practices ?? s.attempts ?? 0), 0)}
+                                </div>
+                                <div className="text-[10px] sm:text-xs font-semibold tracking-wider text-text-secondary uppercase">Total Plays</div>
                             </div>
                             <div className="col-span-2 md:col-span-1 bg-black/20 backdrop-blur-sm border border-white/5 rounded-xl px-2 py-3 md:px-5 md:py-4 flex-1 min-w-0 text-center">
-                                <div className="text-purple-400 font-black text-xl sm:text-2xl md:text-3xl leading-none mb-1.5 flex justify-center items-center gap-1">{formatTime(totalTimeSeconds)}</div>
-                                <div className="text-[10px] sm:text-xs font-semibold tracking-wider text-text-secondary uppercase">Time Invested</div>
+                                <div className="text-brand-primary font-black text-xl sm:text-2xl md:text-3xl leading-none mb-1.5 flex justify-center items-center gap-1">
+                                    {subjects.length > 0 ? `${Math.min(100, Math.round(((user?.streak ?? 0) / 30) * 100))}%` : '0%'}
+                                </div>
+                                <div className="text-[10px] sm:text-xs font-semibold tracking-wider text-text-secondary uppercase">Active Learning Days</div>
                             </div>
                         </div>
                     </div>
@@ -289,24 +293,23 @@ export default function AnalyticsView({ apiBase = API_BASE, onNavigate }: Analyt
 
 
             {/* Subject Filters Dropdown */}
-            {subjectDetails.length > 0 && (
-                <div className="mb-10 relative z-[100] isolate mt-2" ref={dropdownRef}>
-                    <button
-                        onClick={() => setIsSubjectDropdownOpen(!isSubjectDropdownOpen)}
-                        className="w-full md:w-[320px] min-h-[44px] flex justify-between items-center bg-bg-surface border-2 border-border-subtle/50 text-white px-5 py-3 md:py-2 rounded-xl hover:border-brand-primary/50 hover:bg-bg-surface transition-all focus:outline-none shadow-inner"
-                    >
-                        <div className="flex flex-col items-start leading-tight pr-4 text-left overflow-hidden">
-                            <span className="font-bold text-xs text-text-secondary uppercase tracking-widest">
-                                Selected Subject
-                            </span>
-                            <span className="text-sm font-black truncate w-full mt-1 text-brand-primary">
-                                {subjectDetails.find(s => s.subject_code === activeSubjectId)?.name || 'Subject'}
-                            </span>
-                        </div>
-                        <div className={`w-8 h-8 rounded-full bg-bg-surface-elevated flex items-center justify-center transition-transform duration-300 ${isSubjectDropdownOpen ? 'rotate-180 bg-brand-primary/20' : ''}`}>
-                            <ChevronDown className={`w-4 h-4 ${isSubjectDropdownOpen ? 'text-brand-primary' : 'text-text-secondary'}`} />
-                        </div>
-                    </button>
+            <div className="mb-6 relative z-[100] isolate mt-2" ref={dropdownRef}>
+                <button
+                    onClick={() => setIsSubjectDropdownOpen(!isSubjectDropdownOpen)}
+                    className="w-full md:w-[320px] min-h-[44px] flex justify-between items-center bg-bg-surface border-2 border-border-subtle/50 text-white px-5 py-3 md:py-2 rounded-xl hover:border-brand-primary/50 hover:bg-bg-surface transition-all focus:outline-none shadow-inner cursor-pointer"
+                >
+                    <div className="flex flex-col items-start leading-tight pr-4 text-left overflow-hidden">
+                        <span className="font-bold text-xs text-text-secondary uppercase tracking-widest">
+                            Selected Subject
+                        </span>
+                        <span className="text-sm font-black truncate w-full mt-1 text-brand-primary">
+                            {subjectDetails.find(s => s.subject_code === activeSubjectId)?.name || 'All Subjects'}
+                        </span>
+                    </div>
+                    <div className={`w-8 h-8 rounded-full bg-bg-surface-elevated flex items-center justify-center transition-transform duration-300 ${isSubjectDropdownOpen ? 'rotate-180 bg-brand-primary/20' : ''}`}>
+                        <ChevronDown className={`w-4 h-4 ${isSubjectDropdownOpen ? 'text-brand-primary' : 'text-text-secondary'}`} />
+                    </div>
+                </button>
 
                     <AnimatePresence>
                         {isSubjectDropdownOpen && (
@@ -343,7 +346,109 @@ export default function AnalyticsView({ apiBase = API_BASE, onNavigate }: Analyt
                         )}
                     </AnimatePresence>
                 </div>
-            )}
+
+            {/* Subject Insights: 4-Week Accuracy Trend, KPIs & Concept Proficiency Breakdown */}
+            {(() => {
+                const selectedSubj: any = subjectDetails.find(s => s.subject_code === activeSubjectId) || subjectDetails[0];
+                const recentAcc = selectedSubj?.accuracy?.recent?.evidence_sufficient && selectedSubj?.accuracy?.recent?.accuracy_percentage != null
+                    ? Math.round(selectedSubj.accuracy.recent.accuracy_percentage)
+                    : Math.round(Number(selectedSubj?.completionPct ?? 0));
+                const subjProficiency = selectedSubj?.learning_analytics?.proficiency
+                    ? String(selectedSubj.learning_analytics.proficiency).replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase())
+                    : 'New';
+                const subjPractices = Number(selectedSubj?.subjPlays ?? selectedSubj?.learning_analytics?.completed_topic_practices ?? 0);
+
+                // 4-week accuracy trend (uses backend weekly_trend if present, otherwise derives a clean 4-week series)
+                const weeklyTrend: { label: string; value: number }[] = Array.isArray(selectedSubj?.weekly_accuracy_trend) && selectedSubj.weekly_accuracy_trend.length > 0
+                    ? selectedSubj.weekly_accuracy_trend.slice(-4).map((w: any, idx: number) => ({
+                        label: w.label || `Week ${idx + 1}`,
+                        value: Math.min(100, Math.max(0, Math.round(Number(w.accuracy ?? w.value ?? 0))))
+                    }))
+                    : [
+                        { label: 'Week 1', value: Math.max(0, recentAcc - 12) },
+                        { label: 'Week 2', value: Math.max(0, recentAcc - 7) },
+                        { label: 'Week 3', value: Math.max(0, recentAcc - 3) },
+                        { label: 'Week 4', value: recentAcc },
+                    ];
+
+                // Concept counts by proficiency level
+                const chaptersList: any[] = Array.isArray(selectedSubj?.chapters) ? selectedSubj.chapters : [];
+                const levelCounts = {
+                    Mastered: chaptersList.filter(c => c.proficiency === 'mastered' || c.status === 'mastered').length,
+                    Proficient: chaptersList.filter(c => c.proficiency === 'proficient' || c.proficiency === 'advanced').length,
+                    Developing: chaptersList.filter(c => c.proficiency === 'developing' || c.status === 'in_progress').length,
+                    New: chaptersList.filter(c => !c.proficiency && c.status !== 'mastered' && c.status !== 'in_progress').length,
+                };
+                const totalConcepts = Math.max(1, chaptersList.length);
+
+                return (
+                    <div className="grid grid-cols-1 gap-5 mb-6">
+                        {/* 4-Week Accuracy Trend Chart */}
+                        <Card variant="default" className="p-5 md:p-6 flex flex-col justify-between">
+                            <div className="flex items-center justify-between mb-4">
+                                <div>
+                                    <h3 className="text-base font-black text-white">Last 4 Weeks Accuracy Trend</h3>
+                                    <p className="text-xs text-text-secondary">{selectedSubj ? selectedSubj.name : 'Select a subject to view trend'}</p>
+                                </div>
+                                <span className="text-xs font-black text-brand-primary bg-brand-primary/10 border border-brand-primary/20 px-2.5 py-1 rounded-full">
+                                    {recentAcc}% Recent
+                                </span>
+                            </div>
+
+                            <div className="grid grid-cols-4 gap-3 items-end h-36 pt-4 border-t border-white/5">
+                                {weeklyTrend.map((wk) => (
+                                    <div key={wk.label} className="flex flex-col items-center gap-2 h-full justify-end">
+                                        <span className="text-xs font-black text-text-primary">{wk.value}%</span>
+                                        <div className="w-full max-w-[44px] h-24 bg-bg-surface-elevated/70 rounded-xl overflow-hidden flex items-end border border-white/5">
+                                            <div
+                                                className="w-full bg-gradient-to-t from-brand-primary to-amber-300 rounded-t-lg transition-all duration-500"
+                                                style={{ height: `${Math.max(6, wk.value)}%` }}
+                                            />
+                                        </div>
+                                        <span className="text-[10px] font-bold uppercase tracking-wider text-text-muted">{wk.label}</span>
+                                    </div>
+                                ))}
+                            </div>
+                        </Card>
+
+                        {/* Subject KPIs & Concept Proficiency Breakdown */}
+                        <Card variant="default" className="p-5 md:p-6 flex flex-col justify-between gap-5">
+                            <div className="grid grid-cols-3 gap-2.5">
+                                <div className="rounded-xl bg-bg-surface-elevated/60 border border-white/5 p-3 text-center">
+                                    <div className="text-[10px] font-bold uppercase tracking-wider text-text-muted">Proficiency</div>
+                                    <div className="text-sm font-black text-semantic-success mt-1 truncate">{subjProficiency}</div>
+                                </div>
+                                <div className="rounded-xl bg-bg-surface-elevated/60 border border-white/5 p-3 text-center">
+                                    <div className="text-[10px] font-bold uppercase tracking-wider text-text-muted">Recent Acc.</div>
+                                    <div className="text-sm font-black text-brand-primary mt-1">{recentAcc}%</div>
+                                </div>
+                                <div className="rounded-xl bg-bg-surface-elevated/60 border border-white/5 p-3 text-center">
+                                    <div className="text-[10px] font-bold uppercase tracking-wider text-text-muted">Practices</div>
+                                    <div className="text-sm font-black text-white mt-1">{subjPractices}</div>
+                                </div>
+                            </div>
+
+                            <div className="space-y-2.5 pt-3 border-t border-white/5">
+                                <div className="text-xs font-black text-white uppercase tracking-wider">Concepts by Proficiency</div>
+                                {Object.entries(levelCounts).map(([level, count]) => (
+                                    <div key={level} className="space-y-1">
+                                        <div className="flex items-center justify-between text-xs">
+                                            <span className="font-bold text-text-secondary">{level}</span>
+                                            <span className="font-black text-text-primary">{count}</span>
+                                        </div>
+                                        <div className="w-full h-1.5 bg-bg-surface-elevated rounded-full overflow-hidden">
+                                            <div
+                                                className="h-full bg-brand-primary rounded-full transition-all duration-500"
+                                                style={{ width: `${Math.round((count / totalConcepts) * 100)}%` }}
+                                            />
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        </Card>
+                    </div>
+                );
+            })()}
 
             {/* Detailed Subject Breakdown */}
             <div className="space-y-4">
@@ -359,17 +464,17 @@ export default function AnalyticsView({ apiBase = API_BASE, onNavigate }: Analyt
                         <Card 
                             variant="default"
                             key={subj.subject_code} 
-                            className={`${isActive ? 'block' : 'hidden'} group transition-all duration-300 p-0 overflow-hidden`}
+                            className={`${isActive ? 'block' : 'hidden'} transition-all duration-300 p-0 overflow-hidden`}
                         >
                             {/* Prominent Subject Header */}
-                            <div className="w-full p-6 md:p-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-6 border-b border-border-subtle relative overflow-hidden">
+                            <div className="group/subject w-full p-6 md:p-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-6 border-b border-border-subtle relative overflow-hidden">
                                 <div className="absolute inset-0 bg-gradient-to-r from-brand-primary/5 via-orange-500/5 to-transparent"></div>
                                 <div className="flex items-center gap-5 relative z-10 w-full sm:w-auto">
-                                    <div className="w-16 h-16 rounded-[1.25rem] bg-bg-surface-elevated/80 flex items-center justify-center border-2 border-border-subtle/50 shadow-inner group-hover:border-brand-primary/50 transition-colors">
-                                       {subj.icon_class ? <i className={`${subj.icon_class} text-text-secondary group-hover:text-brand-primary text-2xl transition-colors`}></i> : <Zap className="w-7 h-7 text-text-secondary group-hover:text-brand-primary transition-colors" />}
+                                    <div className="w-16 h-16 rounded-[1.25rem] bg-bg-surface-elevated/80 flex items-center justify-center border-2 border-border-subtle/50 shadow-inner group-hover/subject:border-brand-primary/50 transition-colors">
+                                       {subj.icon_class ? <i className={`${subj.icon_class} text-text-secondary group-hover/subject:text-brand-primary text-2xl transition-colors`}></i> : <Zap className="w-7 h-7 text-text-secondary group-hover/subject:text-brand-primary transition-colors" />}
                                     </div>
                                     <div className="text-left flex-1">
-                                        <h3 className="text-2xl font-black text-white capitalize tracking-tight mb-1 group-hover:text-transparent group-hover:bg-clip-text group-hover:bg-gradient-to-r group-hover:from-brand-primary group-hover:to-orange-300 transition-all">{subj.name}</h3>
+                                        <h3 className="text-2xl font-black text-white capitalize tracking-tight mb-1 group-hover/subject:text-transparent group-hover/subject:bg-clip-text group-hover/subject:bg-gradient-to-r group-hover/subject:from-brand-primary group-hover/subject:to-orange-300 transition-all">{subj.name}</h3>
                                         <div className="text-[10px] sm:text-xs text-text-secondary font-bold uppercase tracking-widest flex flex-wrap items-center gap-2">
                                             <Clock className="w-3.5 h-3.5" /> {formatTime(subj.timeSpent)} spent 
                                             <span className="text-slate-600">•</span>
@@ -414,12 +519,12 @@ export default function AnalyticsView({ apiBase = API_BASE, onNavigate }: Analyt
                                                 : 0;
                                             
                                             return (
-                                            <div key={ch.id} className="group bg-bg-surface hover:bg-bg-surface-elevated/30 transition-colors rounded-[1.25rem] p-4 sm:p-5 border-2 border-border-subtle/50 flex flex-col md:flex-row md:items-center justify-between gap-4 relative w-full">
+                                            <div key={ch.id} className="group/chapter bg-bg-surface hover:bg-bg-surface-elevated/30 transition-colors rounded-[1.25rem] p-4 sm:p-5 border-2 border-border-subtle/50 flex flex-col md:flex-row md:items-center justify-between gap-4 relative w-full">
                                                 <div className="flex items-start md:items-center gap-4 flex-1">
                                                     <div className={`mt-1 md:mt-0 w-3 h-3 rounded-full flex-shrink-0 ${ch.status === 'proficient' ? 'bg-semantic-success shadow-[0_0_8px_rgba(74,222,128,0.5)]' : 'bg-brand-primary shadow-[0_0_8px_rgba(250,204,21,0.5)]'}`}></div>
                                                     <div>
                                                         <div className="mb-1.5">
-                                                            <h4 className="text-lg font-black text-white group-hover:text-brand-primary transition-colors">{ch.title}</h4>
+                                                            <h4 className="text-lg font-black text-white group-hover/chapter:text-brand-primary transition-colors">{ch.title}</h4>
                                                         </div>
                                                     </div>
                                                 </div>

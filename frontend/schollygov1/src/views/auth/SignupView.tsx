@@ -1,3 +1,4 @@
+import './LoginCard.css';
 import { API_BASE, onlineFetch } from '../../config/api';
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
@@ -14,13 +15,55 @@ import { signupRecoveryKey, hasPendingSignupRecovery, setPendingSignupRecovery }
 import { validatePin } from '../../utils/pin';
 import { 
     User as UserIcon, AlertCircle, ArrowRight, ArrowLeft, Loader2,
-    BookOpen, Users, Shield, Check, RefreshCw
+    BookOpen, Shield, Check, RefreshCw
 } from 'lucide-react';
+
+function validateSignupUsername(value: string) {
+    return validateUsername(value) || (!/[a-z]/i.test(value) ? 'Include at least one letter in your username.' : undefined);
+}
 
 interface SignupViewProps {
     apiBase?: string;
     onToggleLogin: (username?: string) => void;
     onContinueToDashboard: () => void;
+}
+
+type Curriculum = {
+    code: string;
+    board: string;
+    grade: string;
+    stream: string | null;
+    medium: 'English';
+    type: 'school_board';
+};
+
+function PlacementPills({ id, label, value, options, onChange }: {
+    id: string;
+    label: string;
+    value: string;
+    options: { value: string; label: string }[];
+    onChange: (value: string) => void;
+}) {
+    if (!options.length) return null;
+    return (
+        <fieldset id={id} className="min-w-0">
+            <legend className="mb-2 text-sm font-semibold text-text-primary">
+                {label} <span className="text-semantic-error" aria-hidden="true">*</span>
+            </legend>
+            <div className="flex flex-wrap gap-2">
+                {options.map(option => (
+                    <label key={option.value} className="relative max-w-full cursor-pointer">
+                        <input type="radio" name={id} value={option.value} required
+                            checked={value === option.value} onChange={() => onChange(option.value)}
+                            className="peer sr-only" />
+                        <span className="flex min-h-11 min-w-11 items-center justify-center rounded-full border border-border-subtle bg-bg-surface-elevated px-4 py-2 text-center text-sm font-semibold text-text-secondary [overflow-wrap:anywhere] transition-colors hover:border-brand-primary/60 peer-checked:border-brand-primary peer-checked:bg-brand-primary peer-checked:text-bg-app peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-brand-primary">
+                            {option.label}
+                        </span>
+                    </label>
+                ))}
+            </div>
+        </fieldset>
+    );
 }
 
 export default function SignupView({ apiBase = API_BASE, onToggleLogin, onContinueToDashboard }: SignupViewProps) {
@@ -55,17 +98,20 @@ export default function SignupView({ apiBase = API_BASE, onToggleLogin, onContin
     }, []);
 
     // --- Step 2: The Curriculum ---
-    const [goalType, setGoalType] = useState<'school_board' | 'competitive_exam' | ''>('');
+    const [board, setBoard] = useState('');
+    const [grade, setGrade] = useState('');
     const [selectedCurriculumCode, setSelectedCurriculumCode] = useState('');
     const [schoolName, setSchoolName] = useState('');
     
-    const [availableCurriculums, setAvailableCurriculums] = useState<{code: string, name: string, board: string, grade: string, type?: string}[]>([]);
+    const [availableCurriculums, setAvailableCurriculums] = useState<Curriculum[]>([]);
     const [curriculumsLoading, setCurriculumsLoading] = useState(true);
     const [curriculumsError, setCurriculumsError] = useState(false);
+    const [catalogAttempt, setCatalogAttempt] = useState(0);
 
     useEffect(() => {
         const controller = new AbortController();
         setCurriculumsLoading(true);
+        setCurriculumsError(false);
         onlineFetch(`${apiBase}/curriculums`, { signal: controller.signal, cache: 'no-store' })
             .then(res => {
                 if (!res.ok) throw new Error('Failed to load curriculums');
@@ -73,15 +119,22 @@ export default function SignupView({ apiBase = API_BASE, onToggleLogin, onContin
             })
             .then(data => {
                 if (!Array.isArray(data)) throw new Error('Unexpected curriculums response');
-                setAvailableCurriculums(data);
-                setCurriculumsError(false);
+                if (controller.signal.aborted) return;
+                setAvailableCurriculums(data.filter(c =>
+                    c?.type === 'school_board' && c.medium === 'English' && c.code && c.board && c.grade
+                    && (c.stream === null || typeof c.stream === 'string')
+                ));
             })
-            .catch(err => { if (err.name !== 'AbortError') setCurriculumsError(true); })
+            .catch(() => { if (!controller.signal.aborted) setCurriculumsError(true); })
             .finally(() => { if (!controller.signal.aborted) setCurriculumsLoading(false); });
         return () => controller.abort();
-    }, [apiBase]);
+    }, [apiBase, catalogAttempt]);
 
-    const filteredCurriculums = availableCurriculums.filter(c => !goalType || (c.type ?? 'school_board') === goalType);
+    const boards = [...new Set<string>(availableCurriculums.map(c => c.board))];
+    const grades = [...new Set<string>(availableCurriculums.filter(c => c.board === board).map(c => c.grade))];
+    const placements = availableCurriculums.filter(c => c.board === board && c.grade === grade);
+    const hasStreams = placements.some(c => c.stream !== null);
+    const match = hasStreams ? placements.find(c => c.code === selectedCurriculumCode) : placements[0];
 
     // --- Step 3: The Vault ---
     const [fullName, setFullName] = useState('');
@@ -137,7 +190,7 @@ export default function SignupView({ apiBase = API_BASE, onToggleLogin, onContin
         usernameRequest.current?.abort();
         setUserIdSuggestions([]);
         
-        if (!validateUsername(val)) {
+        if (!validateSignupUsername(val)) {
             setUserIdStatus('checking');
             checkUserIdTimeout.current = setTimeout(() => {
                 const controller = new AbortController();
@@ -157,7 +210,7 @@ export default function SignupView({ apiBase = API_BASE, onToggleLogin, onContin
                                 ? data.suggestions
                                     .filter((item: unknown): item is string => typeof item === 'string')
                                     .map(normalizeUsername)
-                                    .filter((item: string) => item !== val && !validateUsername(item))
+                                    .filter((item: string) => item !== val && !validateSignupUsername(item))
                                 : [];
                             setUserIdSuggestions([...new Set<string>(suggestions)].slice(0, 3));
                         } else {
@@ -172,7 +225,7 @@ export default function SignupView({ apiBase = API_BASE, onToggleLogin, onContin
         }
     };
 
-    const usernameError = (userId && validateUsername(userId))
+    const usernameError = (userId && validateSignupUsername(userId))
         || (userIdStatus === 'taken' ? 'That username is taken. Please choose another.' : undefined)
         || (userIdStatus === 'error' ? 'Could not check username availability. Please try again.' : undefined);
 
@@ -243,16 +296,17 @@ export default function SignupView({ apiBase = API_BASE, onToggleLogin, onContin
 
     const validateStep = (currentStep: number) => {
         if (currentStep === 1) {
-            const validationError = validateUsername(userId);
+            const validationError = validateSignupUsername(userId);
             if (validationError) return validationError;
             if (userIdStatus === 'checking') return "Still checking username availability... please wait.";
             if (userIdStatus === 'taken') return "That username is taken. Please choose another.";
         }
         if (currentStep === 2) {
-            if (!goalType) return "Please tell us what you are preparing for.";
             if (curriculumsLoading) return "Curriculums are still loading. Please wait.";
-            if (curriculumsError) return "Could not load curriculums. Please try again later.";
-            if (!availableCurriculums.some(c => c.code === selectedCurriculumCode && (c.type ?? 'school_board') === goalType)) return "Please select a curriculum.";
+            if (curriculumsError) return "Could not load curriculums. Please retry.";
+            if (!board) return "Please select a school board.";
+            if (!grade) return "Please select a grade.";
+            if (!match) return "Please select a stream.";
         }
         if (currentStep === 3) {
             if (!fullName.trim() || fullName.trim().length < 3 || fullName.trim().length > 100) return "Please enter your full name (3–100 characters).";
@@ -310,7 +364,6 @@ export default function SignupView({ apiBase = API_BASE, onToggleLogin, onContin
             return;
         }
         
-        const match = availableCurriculums.find(c => c.code === selectedCurriculumCode);
         if (!match) return;
         signupPending.current = true;
         setRegistrationUncertain(false);
@@ -331,6 +384,8 @@ export default function SignupView({ apiBase = API_BASE, onToggleLogin, onContin
                     avatar_seed: avatar,
                     board: match.board,
                     grade: match.grade,
+                    stream: match.stream,
+                    medium: match.medium,
                     curriculum_code: match.code,
                     school: schoolName.trim() || null,
                     full_name: fullName.trim(),
@@ -376,9 +431,13 @@ export default function SignupView({ apiBase = API_BASE, onToggleLogin, onContin
                 setErrorMsg('Too many registration attempts. Wait before trying again.');
             } else if (res.status === 400 && detail === 'Invalid invite code.') {
                 setInviteCodeStatus('invalid');
-            } else if (res.status === 400 && (detail === 'Select an active board and grade.' || detail === 'Choose a grade from 5 to 12.')) {
+            } else if (res.status === 400 && (detail === 'Select an active board, grade and stream.' || detail === 'Choose a grade from 5 to 12.')) {
                 setStep(2);
-                setErrorMsg('Select an active board and grade.');
+                setBoard('');
+                setGrade('');
+                setSelectedCurriculumCode('');
+                setCatalogAttempt(n => n + 1);
+                setErrorMsg('Your selection is no longer available. Choose your school board and grade again.');
             } else if (res.status === 422 && detail === 'This username is reserved.') {
                 setStep(1);
                 setErrorMsg('This username is reserved.');
@@ -388,8 +447,6 @@ export default function SignupView({ apiBase = API_BASE, onToggleLogin, onContin
                 setErrorMsg('Enter a full name of at least three characters.');
             } else if (res.status === 422 && detail === 'PIN confirmation does not match.') {
                 setErrorMsg('PINs do not match.');
-            } else if (res.status === 422 && detail === 'Choose a less predictable PIN.') {
-                setErrorMsg('Choose a less predictable PIN.');
             } else {
                 setErrorMsg(res.status === 422 ? 'Check the registration fields and try again.'
                     : 'Could not confirm registration. If the account was created, sign in before trying again.');
@@ -415,23 +472,22 @@ export default function SignupView({ apiBase = API_BASE, onToggleLogin, onContin
                 transition={shouldReduceMotion ? { duration: 0.15 } : { type: 'spring', stiffness: 300, damping: 25 }}
                 className="w-full flex flex-col h-full relative"
             >
-                <Card className="flex-1 shadow-2xl group border-[rgba(255,255,255,0.08)] p-6 md:px-8 md:py-6 overflow-hidden">
-                <div className="absolute -right-20 -top-20 w-64 h-64 bg-brand-primary/5 rounded-full blur-3xl pointer-events-none group-hover:bg-brand-primary/10 transition-colors duration-500"></div>
+                <Card className="signup-card sign-in-panel w-full">
                 {/* Steps Header */}
-                <div className="flex items-center justify-between mb-8 relative z-10">
+                <div className="flex items-center justify-between gap-2 mb-4 relative z-10">
                     <div className="flex items-center gap-3">
-                        <div className="w-12 h-12 bg-bg-surface-elevated border border-border-subtle rounded-2xl flex items-center justify-center shadow-inner">
+                        <div className="w-12 h-12 shrink-0 bg-bg-surface-elevated border border-border-subtle rounded-2xl flex items-center justify-center shadow-inner">
                             {step === 1 && <UserIcon className="w-6 h-6 text-brand-primary" />}
                             {step === 2 && <BookOpen className="w-6 h-6 text-brand-primary" />}
                             {step === 3 && <Shield className="w-6 h-6 text-brand-primary" />}
                             {step >= 4 && <Check className="w-6 h-6 text-semantic-success" />}
                         </div>
                         <div>
-                            <h2 className="text-xl font-black text-text-primary tracking-wide">
+                            <h2 className="signup-title">
                                 {step === 1 && "The Persona"}
                                 {step === 2 && "The Curriculum"}
                                 {step === 3 && "Account Details"}
-                                {step === 4 && (canRetrySession ? "Account created" : "Finish registration")}
+                                {step === 4 && "Account created"}
                             </h2>
                             <p className="text-sm font-semibold text-text-secondary">
                                 {step < 4 ? `Step ${step} of 3` : "Recovery setup"}
@@ -453,8 +509,8 @@ export default function SignupView({ apiBase = API_BASE, onToggleLogin, onContin
                         role="alert"
                         aria-live="assertive"
                         aria-atomic="true"
-                        initial={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: -10 }}
-                        animate={{ opacity: 1, y: 0 }}
+                        initial={shouldReduceMotion ? false : { opacity: 0, height: 0 }}
+                        animate={{ opacity: 1, height: "auto" }}
                         className="mb-6 bg-semantic-error/5 border-l-4 border-semantic-error/50 p-4 rounded-r-xl flex items-center gap-3"
                     >
                         <AlertCircle className="w-5 h-5 text-semantic-error flex-shrink-0" />
@@ -462,7 +518,7 @@ export default function SignupView({ apiBase = API_BASE, onToggleLogin, onContin
                     </motion.div>
                 )}
 
-                <div className="flex-1 relative z-10 overflow-y-auto no-scrollbar pb-6">
+                <div className="signup-content min-w-0 relative z-10">
                     <AnimatePresence mode="wait">
                         {step === 1 && (
                             <motion.div key="step1" {...stepMotion} className="space-y-4">
@@ -496,8 +552,8 @@ export default function SignupView({ apiBase = API_BASE, onToggleLogin, onContin
                                 <div aria-live="polite">
                                     <Input
                                         id="userId"
-                                        label="GAMERTAG *"
-                                        helperText="Your public username for the learning arena."
+                                        label="Gamertag *"
+                                        helperText="Use 3 to 50 letters, digits or underscores, including at least one letter."
                                         value={userId}
                                         onChange={handleUserIdInput}
                                         placeholder="Choose a cool gamertag"
@@ -545,104 +601,56 @@ export default function SignupView({ apiBase = API_BASE, onToggleLogin, onContin
 
                         {step === 2 && (
                             <motion.div key="step2" {...stepMotion} className="space-y-4">
-                                <div>
-                                    <label id="goalTypeLabel" className="text-xs font-semibold text-text-secondary uppercase tracking-wider mb-2 block flex items-center">
-                                        Choose Your Arena <span className="text-semantic-error ml-1 font-bold text-sm leading-none">*</span>
-                                    </label>
-                                    <div className="flex gap-3" role="radiogroup" aria-labelledby="goalTypeLabel">
-                                        {/* Phase 1 fix: added `relative` so the abs-positioned checkmark badge stays inside this card */}
-                                        {/* Phase 2: added focus-visible ring to both arena cards */}
-                                        <button
-                                            type="button"
-                                            role="radio"
-                                            aria-checked={goalType === 'school_board'}
-                                            onClick={() => { setGoalType('school_board'); setSelectedCurriculumCode(''); }}
-                                            className={`flex-1 py-4 px-4 rounded-xl text-sm font-bold border-2 transition-all flex flex-col items-center gap-2 relative cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2 focus-visible:ring-offset-bg-app ${
-                                                goalType === 'school_board'
-                                                    ? 'bg-brand-primary/10 border-brand-primary text-brand-primary shadow-[0_0_15px_rgba(250,204,21,0.2)]'
-                                                    : 'bg-bg-surface border-border-subtle text-text-secondary hover:border-border-subtle/80 hover:text-text-primary'
-                                            }`}
-                                        >
-                                            <BookOpen className="w-6 h-6" />
-                                            School Boards
-                                            {goalType === 'school_board' && (
-                                                <div className="absolute top-2 right-2 bg-brand-primary rounded-full p-0.5">
-                                                    <Check className="w-3 h-3 text-black" />
-                                                </div>
-                                            )}
-                                        </button>
-                                        <button
-                                            type="button"
-                                            role="radio"
-                                            aria-checked={false}
-                                            disabled
-                                            className={`flex-1 py-4 px-4 rounded-xl text-sm font-bold border-2 transition-all flex flex-col items-center gap-2 relative cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2 focus-visible:ring-offset-bg-app ${
-                                                goalType === 'competitive_exam'
-                                                    ? 'bg-brand-primary/10 border-brand-primary text-brand-primary shadow-[0_0_15px_rgba(250,204,21,0.2)]'
-                                                    : 'bg-bg-surface border-border-subtle text-text-secondary hover:border-border-subtle/80 hover:text-text-primary'
-                                            }`}
-                                        >
-                                            <Users className="w-6 h-6" />
-                                            Competitive Exams (Unavailable)
-                                            {goalType === 'competitive_exam' && (
-                                                <div className="absolute top-2 right-2 bg-brand-primary rounded-full p-0.5">
-                                                    <Check className="w-3 h-3 text-black" />
-                                                </div>
-                                            )}
-                                        </button>
+                                {curriculumsLoading || curriculumsError || availableCurriculums.length === 0 ? (
+                                    <div className="bg-bg-surface-elevated border border-border-subtle rounded-xl p-4 text-center">
+                                        <p role="status" className="text-sm font-bold text-text-primary">
+                                            {curriculumsLoading ? 'Loading curriculums...' : curriculumsError
+                                                ? 'Could not load curriculums. Check your connection and try again.'
+                                                : 'No school board curriculums are available right now.'}
+                                        </p>
+                                        {!curriculumsLoading && (
+                                            <Button type="button" className="mt-3" onClick={() => setCatalogAttempt(n => n + 1)}>
+                                                Retry
+                                            </Button>
+                                        )}
                                     </div>
-                                </div>
-
-                                {/* Phase 3: inner reveal animation also respects reduced motion */}
-                                {goalType && (
-                                    <motion.div
-                                        initial={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: 10 }}
-                                        animate={shouldReduceMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
-                                        className="space-y-5"
-                                    >
-                                        <div>
-                                            <label htmlFor="curriculumSelect" className="text-xs font-semibold text-text-secondary uppercase tracking-wider mb-2 block flex items-center">
-                                                {goalType === 'school_board' ? 'Select Curriculum' : 'Select Exam'}
-                                                <span className="text-semantic-error ml-1 font-bold text-sm leading-none">*</span>
-                                            </label>
-                                            {filteredCurriculums.length === 0 ? (
-                                                <div className="bg-bg-surface-elevated border border-border-subtle rounded-xl p-4 text-center">
-                                                    <p className="text-sm font-bold text-brand-primary">{curriculumsLoading ? 'Loading curriculums...' : curriculumsError ? 'Could not load curriculums' : 'No curriculums available'}</p>
-                                                    <p className="text-xs text-text-secondary mt-1">{curriculumsError ? 'Please try again later.' : !curriculumsLoading ? 'Select another arena or check back later.' : ''}</p>
-                                                </div>
-                                            ) : (
-                                                <div className="relative">
-                                                    <select
-                                                        id="curriculumSelect"
-                                                        value={selectedCurriculumCode}
-                                                        onChange={(e) => setSelectedCurriculumCode(e.target.value)}
-                                                        className="w-full bg-bg-surface border-2 border-border-subtle rounded-xl px-4 py-3 pr-10 text-text-primary text-sm font-bold focus:border-brand-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2 focus-visible:ring-offset-bg-app transition-colors shadow-inner appearance-none cursor-pointer"
-                                                    >
-                                                        <option value="" disabled>Choose an option...</option>
-                                                        {filteredCurriculums.map(c => (
-                                                            <option key={c.code} value={c.code}>{c.name}</option>
-                                                        ))}
-                                                    </select>
-                                                    <div className="pointer-events-none absolute inset-y-0 right-3 flex items-center" aria-hidden="true">
-                                                        <svg className="w-4 h-4 text-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                                                            <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-                                                        </svg>
-                                                    </div>
-                                                </div>
-                                            )}
-                                        </div>
-
-                                        <div>
-                                            <Input
-                                                id="schoolName"
-                                                label="School Name (Optional)"
-                                                value={schoolName}
-                                                onChange={e => setSchoolName(e.target.value)}
-                                                placeholder="Enter school name"
-                                            />
-                                        </div>
-                                    </motion.div>
+                                ) : (
+                                    <>
+                                        <PlacementPills id="boardSelect" label="School board" value={board}
+                                            options={boards.map(value => ({ value, label: value }))}
+                                            onChange={value => {
+                                                setBoard(value);
+                                                setGrade('');
+                                                setSelectedCurriculumCode('');
+                                                setErrorMsg('');
+                                            }} />
+                                        <PlacementPills id="gradeSelect" label="Grade" value={grade}
+                                            options={grades.map(value => ({ value, label: value }))}
+                                            onChange={value => {
+                                                setGrade(value);
+                                                setSelectedCurriculumCode('');
+                                                setErrorMsg('');
+                                            }} />
+                                        {hasStreams && (
+                                            <PlacementPills id="streamSelect" label="Stream" value={selectedCurriculumCode}
+                                                options={placements.map(c => ({ value: c.code, label: c.stream ?? 'No stream' }))}
+                                                onChange={value => {
+                                                    setSelectedCurriculumCode(value);
+                                                    setErrorMsg('');
+                                                }} />
+                                        )}
+                                        <p className="text-sm text-text-secondary">Medium of instruction: English</p>
+                                    </>
                                 )}
+                                <div>
+                                    <Input
+                                        id="schoolName"
+                                        label="School Name (Optional)"
+                                        value={schoolName}
+                                        onChange={e => setSchoolName(e.target.value)}
+                                        placeholder="Enter school name"
+                                    />
+                                </div>
                             </motion.div>
                         )}
 
@@ -703,12 +711,12 @@ export default function SignupView({ apiBase = API_BASE, onToggleLogin, onContin
                                     </div>
                                 </div>
 
-                                <div className="space-y-3">
-                                    <PinInput id="signupPin" label="Create a six-digit PIN *" required
+                                <div className="signup-pins">
+                                    <PinInput showToggleLabel id="signupPin" label="Six-digit PIN *" required
                                         autoComplete="new-password" disabled={isLoading} value={pin}
                                         onChange={value => { setPin(value); setErrorMsg(''); }}
                                         error={detailsSubmitted || pin.length === 6 ? validatePin(pin) : undefined} />
-                                    <PinInput id="signupPinConfirmation" label="Confirm PIN *" required
+                                    <PinInput showToggleLabel id="signupPinConfirmation" label="Confirm PIN *" required
                                         autoComplete="new-password" disabled={isLoading} value={pinConfirmation}
                                         onChange={value => { setPinConfirmation(value); setErrorMsg(''); }}
                                         error={detailsSubmitted && pinConfirmation.length !== 6 ? 'Enter all six digits to confirm your PIN.'
@@ -758,19 +766,10 @@ export default function SignupView({ apiBase = API_BASE, onToggleLogin, onContin
                         
                         {step === 4 && (
                             // Phase 3: successMotion respects prefers-reduced-motion (scale → fade)
-                            <motion.div key="success" {...successMotion} className="text-center py-6">
-                                {recoveryCode && !sessionError && (
-                                    <>
-                                        <div className="w-20 h-20 bg-semantic-success/10 border border-semantic-success/30 rounded-full flex items-center justify-center mx-auto mb-6 shadow-[0_0_30px_rgba(0,255,163,0.2)]">
-                                            <Check className="w-10 h-10 text-semantic-success" />
-                                        </div>
-                                        <p className="text-text-secondary text-sm mb-4">Save your recovery code to finish setting up your account.</p>
-                                    </>
-                                )}
-
-                                {generatedRollNumber && <div className="bg-bg-surface-elevated border border-border-subtle rounded-card p-4 mb-8">
-                                    <p className="text-xs font-semibold text-text-muted uppercase tracking-widest mb-1">Your Roll Number</p>
-                                    <p className="text-2xl font-black text-brand-primary tracking-wider font-mono">{generatedRollNumber}</p>
+                            <motion.div key="success" {...successMotion} className="min-w-0">
+                                {generatedRollNumber && <div className="mb-3 flex flex-wrap items-center justify-between gap-1 text-sm">
+                                    <p className="text-text-secondary">Roll number</p>
+                                    <p className="break-all font-mono font-semibold">{generatedRollNumber}</p>
                                 </div>}
 
                                 {recoveryCode ? (
@@ -802,7 +801,7 @@ export default function SignupView({ apiBase = API_BASE, onToggleLogin, onContin
                                     onContinueToDashboard();
                                 }} isLoading={isLoading} disabled={user?.username !== userId || !recoveryCode || !recoveryCodeSaved} fullWidth>
                                     Continue to Dashboard
-                                    <ArrowRight className="w-5 h-5 ml-2" />
+                                    <ArrowRight className="w-4 h-4 ml-2" />
                                 </Button>
                             </motion.div>
                         )}
@@ -815,14 +814,14 @@ export default function SignupView({ apiBase = API_BASE, onToggleLogin, onContin
 
                 {/* Footer Navigation */}
                 {step < 4 && (
-                    <div className="pt-4 mt-auto border-t border-border-subtle/30 flex items-center justify-between relative z-10">
+                    <div className="pt-4 mt-5 border-t border-border-subtle flex items-center justify-between relative z-10">
                         {step > 1 && (
                             // Phase 2: focus ring + adequate padding on Back nav button
                             <button
                                 type="button"
                                 disabled={isLoading}
                                 onClick={() => { setStep(step - 1); setErrorMsg(''); }}
-                                className="flex items-center gap-2 text-text-secondary hover:text-text-primary transition-colors cursor-pointer font-bold text-sm rounded-md px-1 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/60 focus-visible:ring-offset-1 focus-visible:ring-offset-bg-app"
+                                className="min-h-11 flex items-center gap-2 text-text-secondary hover:text-text-primary transition-colors cursor-pointer font-bold text-sm rounded-md px-1 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/60 focus-visible:ring-offset-1 focus-visible:ring-offset-bg-app"
                             >
                                 <ArrowLeft className="w-4 h-4" />
                                 Back
@@ -835,32 +834,32 @@ export default function SignupView({ apiBase = API_BASE, onToggleLogin, onContin
                                 isLoading={isLoading}
                                 className="ml-auto"
                             >
-                                CREATE ACCOUNT
+                                Create Account
                             </Button>
                         ) : (
                             <Button
                                 onClick={handleNext}
+                                disabled={step === 2 && (curriculumsLoading || curriculumsError || availableCurriculums.length === 0)}
                                 className={step === 1 ? "w-full flex justify-center items-center" : "ml-auto"}
                                 fullWidth={step === 1}
                             >
-                                CONTINUE <ArrowRight className="w-4 h-4 ml-2" />
+                                Continue <ArrowRight className="w-4 h-4 ml-2" />
                             </Button>
                         )}
                     </div>
                 )}
+                {step === 1 && (
+                    <div className="login-footer mt-4 text-center relative z-10">
+                        <button
+                            onClick={() => onToggleLogin(userId)}
+                            className="min-h-11 text-sm cursor-pointer"
+                        >
+                            Already have an account? <span className="card-link">Log In</span>
+                        </button>
+                    </div>
+                )}
                 </Card>
             </motion.div>
-            
-            {step === 1 && (
-                <div className="mt-6 text-center relative z-10">
-                    <button 
-                        onClick={() => onToggleLogin(userId)}
-                        className="text-sm font-bold text-text-secondary hover:text-text-primary transition-colors cursor-pointer group"
-                    >
-                        Already have an account? <span className="text-brand-primary group-hover:text-[#FDE047] transition-colors">Log In</span>
-                    </button>
-                </div>
-            )}
         </AuthLayout>
     );
 }

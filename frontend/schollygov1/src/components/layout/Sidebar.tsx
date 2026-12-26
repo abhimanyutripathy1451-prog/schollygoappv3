@@ -37,11 +37,56 @@ export const Sidebar: React.FC<SidebarProps> = ({
         />
       )}
       
+      {/* Desktop Hotstar-style Floating Left Rail */}
+      <nav
+        aria-label="Primary"
+        className="hidden md:flex fixed left-4 top-1/2 -translate-y-1/2 z-40 flex-col items-center gap-2 bg-bg-surface/80 backdrop-blur-xl border border-border-subtle/60 rounded-2xl p-2 shadow-[0_8px_32px_rgba(0,0,0,0.45)]"
+      >
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const isActive = currentRoute === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => onNavigate(item.id)}
+              title={item.label}
+              aria-label={item.label}
+              className={`group relative flex items-center justify-center w-11 h-11 rounded-xl transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary ${
+                isActive
+                  ? 'bg-brand-primary text-bg-app shadow-[0_0_16px_rgba(250,204,21,0.35)]'
+                  : 'text-text-secondary hover:text-text-primary hover:bg-bg-surface-elevated/80'
+              }`}
+            >
+              <Icon className="w-5 h-5" />
+              <span className="pointer-events-none absolute left-14 px-2.5 py-1 rounded-lg bg-bg-surface-elevated border border-border-subtle text-xs font-bold text-text-primary whitespace-nowrap opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all shadow-lg">
+                {item.label}
+              </span>
+            </button>
+          );
+        })}
+
+        <div className="w-6 h-px bg-border-subtle/60 my-1" />
+
+        <button
+          type="button"
+          onClick={onLogout}
+          title="Log out"
+          aria-label="Log out"
+          className="group relative flex items-center justify-center w-11 h-11 rounded-xl text-text-secondary hover:text-semantic-error hover:bg-semantic-error/10 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
+        >
+          <LogOut className="w-5 h-5" />
+          <span className="pointer-events-none absolute left-14 px-2.5 py-1 rounded-lg bg-bg-surface-elevated border border-border-subtle text-xs font-bold text-semantic-error whitespace-nowrap opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all shadow-lg">
+            Log out
+          </span>
+        </button>
+      </nav>
+
+      {/* Mobile Slide-out Drawer */}
       <aside className={`
-        fixed inset-y-0 left-0 z-50 w-64 bg-bg-app transform transition-transform duration-300 ease-in-out
-        flex md:relative md:translate-x-0 flex-col justify-between border-r border-border-subtle
+        md:hidden fixed inset-y-0 left-0 z-50 w-64 bg-bg-app transform transition-transform duration-300 ease-in-out
+        flex flex-col justify-between border-r border-border-subtle overflow-y-auto
         ${isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full'}
-        ${isSidebarCollapsed ? 'md:w-[80px]' : 'md:w-64'}
       `}>
       <div>
         {/* Logo / Brand */}

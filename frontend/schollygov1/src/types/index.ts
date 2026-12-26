@@ -8,6 +8,7 @@ export interface Subject {
 }
 
 export interface SubjectCard {
+    has_questions?: boolean;
     id: string | number;
     name: string;
     name_translations?: any;
@@ -18,6 +19,10 @@ export interface SubjectCard {
     total_xp?: number;
     curriculum_medium?: string;
     accuracy?: import('../utils/accuracy').AccuracySummary;
+    learning_analytics?: {
+        proficiency?: string | null;
+        completed_topic_practices?: number;
+    };
 }
 
 export interface User {

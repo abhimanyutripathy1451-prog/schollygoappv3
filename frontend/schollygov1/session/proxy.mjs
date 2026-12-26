@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { isIP } from 'node:net';
 import { DatabaseSync } from 'node:sqlite';
 
 const cookieName = '__Host-schollygo_session';
@@ -7,11 +8,11 @@ const cookie = (value, seconds) =>
     `${cookieName}=${value}; Path=/; Max-Age=${seconds}; Secure; HttpOnly; SameSite=Lax`;
 const digest = value => createHash('sha256').update(value).digest('hex');
 const publicReads = new Set(['/curriculums', '/auth/check-mobile', '/auth/check-username', '/auth/check-invite-code']);
-const publicWrites = new Set(['/auth/signup', '/auth/login', '/auth/reset-pin']);
+const publicWrites = new Set(['/auth/signup', '/auth/login', '/auth/verify-recovery', '/auth/reset-pin']);
 const protectedAuth = new Set(['GET /auth/me', 'GET /auth/profile', 'PATCH /auth/profile',
     'POST /auth/logout', 'POST /auth/change-pin', 'POST /auth/recovery-code/regenerate']);
 
-export function createSessionProxy({ origin, database, upstream = fetch, now = Date.now }) {
+export function createSessionProxy({ origin, database, apiOrigin = 'https://api.schollygo.com', upstream = fetch, now = Date.now, behindIngress = false }) {
     const db = new DatabaseSync(database);
     db.exec(`
         CREATE TABLE IF NOT EXISTS sessions (
@@ -47,7 +48,7 @@ export function createSessionProxy({ origin, database, upstream = fetch, now = D
         const method = req.method;
         const [rawPath] = req.url.split('?');
         if (!rawPath.startsWith('/api/v2/') || /\\|#|%2f|%5c|%25/i.test(rawPath)) return send(404);
-        const url = new URL(req.url, 'https://api.schollygo.com');
+        const url = new URL(req.url, apiOrigin);
         if (url.pathname !== rawPath) return send(404);
         const path = rawPath.slice('/api/v2'.length);
         const isPublic = method === 'GET' ? publicReads.has(path) : method === 'POST' && publicWrites.has(path);
@@ -72,7 +73,11 @@ export function createSessionProxy({ origin, database, upstream = fetch, now = D
         }
         if (session?.logout_pending && !logout) return send(isPublic ? 409 : 401);
         if (!isPublic && !session) return send(401);
-        const headers = { Accept: 'application/json' };
+        // Vite accepts direct connections. Only the private production listener sits
+        // behind the student ingress, which replaces the client IP header.
+        const ip = behindIngress ? req.headers['x-schollygo-client-ip'] : req.socket.remoteAddress;
+        if (typeof ip !== 'string' || ip.includes('%') || !isIP(ip)) return send(400);
+        const headers = { Accept: 'application/json', 'X-Forwarded-For': ip };
         if (!isPublic) headers.Authorization = 'Bearer ' + session.token;
         if (req.headers['x-local-hour']) headers['x-local-hour'] = req.headers['x-local-hour'];
         let body, payload;
@@ -94,7 +99,7 @@ export function createSessionProxy({ origin, database, upstream = fetch, now = D
         const issuing = path === '/auth/login' || path === '/auth/signup';
         // Retain the upstream credential solely for logout retries until confirmed or expired.
         if (logout) lock.run(hash);
-        const attempt = { username: typeof payload?.username === 'string' ? payload.username.trim().toLowerCase() : '' };
+        const attempt = { revokedUsers: new Set(), username: typeof payload?.username === 'string' ? payload.username.trim().toLowerCase() : '' };
         if ((issuing || path === '/auth/reset-pin') && !attempt.username) return send(400);
         const started = now();
         if (issuing) pending.add(attempt);
@@ -113,7 +118,7 @@ export function createSessionProxy({ origin, database, upstream = fetch, now = D
             if (response.ok && (path === '/auth/change-pin' || path === '/auth/reset-pin')) {
                 const username = path === '/auth/change-pin' ? session.username : attempt.username;
                 revokeAll.run(username);
-                for (const login of pending) if (login.username === username) login.revoked = true;
+                for (const login of pending) login.revokedUsers.add(username);
                 if (session?.username === username) res.setHeader('Set-Cookie', cookie('', 0));
             }
             if (status === 401 && path === '/auth/me') {
@@ -122,9 +127,12 @@ export function createSessionProxy({ origin, database, upstream = fetch, now = D
             }
             const data = status === 204 ? null : await response.json();
             if (issuing && response.ok) {
-                if (attempt.revoked || (session && !find.get(hash, now()))) return send(401);
+                if (attempt.revokedUsers.has(data?.username) || (session && !find.get(hash, now()))) return send(401);
                 const token = data?.access_token;
-                if (!attempt.username || data?.username !== attempt.username || typeof token !== 'string' || !/^\S+$/.test(token)
+                const mobileLogin = path === '/auth/login' && /^[6-9][0-9]{9}$/.test(attempt.username)
+                    && data?.mobile_login === true && typeof data.username === 'string'
+                    && /^[a-z0-9_]{3,50}$/.test(data.username);
+                if (!attempt.username || (!mobileLogin && data?.username !== attempt.username) || typeof token !== 'string' || !/^\S+$/.test(token)
                     || data.token_type?.toLowerCase() !== 'bearer' || !Number.isSafeInteger(data.expires_in) || data.expires_in <= 0) {
                     return send(502);
                 }
@@ -135,7 +143,7 @@ export function createSessionProxy({ origin, database, upstream = fetch, now = D
                 remove.run(hash);
                 insert.run(digest(value), data.username, token, deadline);
                 res.setHeader('Set-Cookie', cookie(value, lifetime));
-                return send(status, { username: data.username, ...(path === '/auth/signup' ?
+                return send(status, { username: data.username, ...(mobileLogin ? { mobile_login: true } : {}), ...(path === '/auth/signup' ?
                     { recovery_code: data.recovery_code, roll_number: data.roll_number } : {}) });
             }
             if (path === '/auth/me' && response.ok) {

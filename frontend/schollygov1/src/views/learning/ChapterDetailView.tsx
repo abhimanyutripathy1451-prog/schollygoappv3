@@ -2,8 +2,13 @@ import { API_BASE } from '../../config/api';
 import React, { useState, useEffect } from 'react';
 import { 
     ArrowLeft, Sword, AlertOctagon, Loader2, FolderOpen, Play, 
-    ExternalLink, Download, FileText, FileDown, File, TrendingUp, AlertTriangle, Target
+    ExternalLink, Download, FileText, FileDown, File, TrendingUp, AlertTriangle, Target, Lock
 } from 'lucide-react';
+import { LearningCard, NO_QUESTIONS } from '../../components/ui/LearningCard';
+import { StatStrip } from '../../components/ui/StatStrip';
+import { BackButton } from '../../components/ui/BackButton';
+import { KpiTile } from '../../components/ui/KpiTile';
+import { recentAccuracyLabel, lifetimeAccuracyLabel } from '../../utils/accuracy';
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { useAuthStore } from '../../stores/auth';
@@ -26,6 +31,7 @@ interface Chapter {
 }
 
 interface Topic {
+    question_count?: number;
     id: string | number;
     title: string;
     title_translations?: any;
@@ -47,6 +53,11 @@ interface Topic {
     learning_analytics?: { confirmed_proficiency?: string | null };
 }
 
+function topicLockReason(topic: Topic): string | undefined {
+    if (topic.question_count === 0) return NO_QUESTIONS;
+    if (!topic.practice_capability?.can_start) return topic.practice_capability?.message || 'Practice unavailable';
+}
+
 interface ChapterDetailViewProps {
     subject?: string;
     chapter?: Chapter | null;
@@ -62,7 +73,7 @@ export default function ChapterDetailView({
     onBack,
     onStartQuiz
 }: ChapterDetailViewProps) {
-    const { authenticatedFetch } = useAuthStore();
+    const { user, authenticatedFetch } = useAuthStore();
     const [topics, setTopics] = useState<Topic[]>([]);
     const [chapterData, setChapterData] = useState<any>(null);
     const [isLoading, setIsLoading] = useState(true);
@@ -131,27 +142,30 @@ export default function ChapterDetailView({
                 </div>
             </header>
 
-            <div className="p-4 md:p-8 max-w-5xl mx-auto w-full flex-1">
-                <button
-                    type="button"
-                    onClick={onBack}
-                    className="hidden md:inline-flex items-center gap-2 mb-6 px-4 py-2.5 rounded-xl border border-border-subtle bg-bg-surface text-text-secondary font-bold hover:text-white hover:border-brand-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary transition-colors"
-                >
-                    <ArrowLeft className="w-5 h-5" aria-hidden="true" />
-                    <span>Back to Subject</span>
-                </button>
+            <div className="p-4 pb-28 md:p-6 md:pl-20 max-w-7xl mx-auto w-full flex-1">
+                <BackButton label="Back to Subject" onClick={onBack} />
 
                 {/* Chapter Hero Section */}
-                <Card variant="gamified" className="mb-6 p-4 sm:p-6 md:p-8 flex flex-col relative overflow-hidden group">
+                <Card variant="gamified" className="mb-6 p-4 sm:p-6 md:p-8 flex flex-col relative overflow-hidden">
                     <div className="relative z-10 w-full flex flex-col gap-5 md:gap-8">
                         <div className="flex items-center gap-3 sm:gap-5 w-full">
-                            <div className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 shrink-0 rounded-[1rem] md:rounded-[1.25rem] bg-brand-primary/5 flex items-center justify-center border border-brand-primary/20 shadow-[inset_0_0_20px_rgba(0,0,0,0.5)] relative overflow-hidden transition-colors">
-                                <div className="absolute inset-0 bg-gradient-to-br from-brand-primary/10 to-transparent opacity-50"></div>
+                            <div className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 shrink-0 rounded-[1rem] md:rounded-[1.25rem] bg-brand-primary/15 flex items-center justify-center border-2 border-brand-primary/40 shadow-[0_0_20px_rgba(250,204,21,0.12)] relative overflow-hidden transition-colors">
+                                <div className="absolute inset-0 bg-gradient-to-br from-brand-primary/20 to-transparent opacity-60"></div>
                                 <div className="text-brand-primary relative z-10">
                                     <FileText className="w-6 h-6 sm:w-8 sm:h-8 md:w-10 md:h-10" />
                                 </div>
                             </div>
                             <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-2 mb-1 sm:mb-2">
+                                    {(user?.curriculum_code || chapterData?.chapter?.curriculum_code) && (
+                                        <Badge variant="outline" className="text-[10px] uppercase tracking-widest shadow-inner border-yellow-600/30">
+                                            {(user?.curriculum_code || chapterData?.chapter?.curriculum_code).split('_').join(' - ')}
+                                        </Badge>
+                                    )}
+                                    <Badge variant="active" className="!text-[10px] uppercase tracking-widest">
+                                        Proficiency: {chapterProficiencyLabel}
+                                    </Badge>
+                                </div>
                                 <h2 className="text-xl sm:text-2xl md:text-3xl font-black text-transparent bg-clip-text bg-gradient-to-r from-brand-primary to-orange-300 tracking-tight leading-tight truncate whitespace-normal drop-shadow-sm">{chapterData?.chapter?.title || chapter?.title || chapter?.name || 'Chapter Details'}</h2>
                                 {chapterData?.chapter?.description && (
                                     <p className="mt-2 max-w-2xl text-sm sm:text-base text-text-secondary leading-relaxed">
@@ -171,17 +185,17 @@ export default function ChapterDetailView({
                                 <div className="text-white font-black text-xl sm:text-2xl md:text-3xl leading-none mb-1.5">{chapterData?.hero?.concepts?.total ?? topics.length}</div>
                                 <div className="text-[10px] sm:text-xs text-text-secondary uppercase font-bold tracking-widest">Total Concepts</div>
                             </div>
-                            <div className="bg-black/20 backdrop-blur-sm border border-white/5 rounded-xl px-2 py-3 md:px-5 md:py-4 flex-1 min-w-0 text-center hover:-translate-y-1 transition-transform">
-                                <div className="text-white font-black text-xl sm:text-2xl md:text-3xl leading-none mb-1.5">{chapterProficiencyLabel}</div>
-                                <div className="text-[10px] sm:text-xs text-text-secondary uppercase font-bold tracking-widest">Chapter Proficiency</div>
-                            </div>
                             <div className="bg-black/20 backdrop-blur-sm border border-white/5 rounded-xl px-2 py-3 md:px-5 md:py-4 flex-1 min-w-0 text-center hover:-translate-y-1 transition-transform relative overflow-hidden">
-                                <div className="text-white font-black text-xl sm:text-2xl md:text-3xl leading-none mb-1.5 relative z-10">{chapterAccuracyLabel}</div>
+                                <div className="text-brand-primary font-black text-xl sm:text-2xl md:text-3xl leading-none mb-1.5 relative z-10">{chapterAccuracyLabel}</div>
                                 <div className="text-[10px] sm:text-xs text-text-secondary uppercase font-bold tracking-widest relative z-10">Recent Accuracy</div>
+                            </div>
+                            <div className="bg-black/20 backdrop-blur-sm border border-white/5 rounded-xl px-2 py-3 md:px-5 md:py-4 flex-1 min-w-0 text-center hover:-translate-y-1 transition-transform">
+                                <div className="text-white font-black text-xl sm:text-2xl md:text-3xl leading-none mb-1.5">{lifetimeAccuracyLabel(chapterData?.chapter?.accuracy)}</div>
+                                <div className="text-[10px] sm:text-xs text-text-secondary uppercase font-bold tracking-widest">Lifetime Accuracy</div>
                             </div>
                             <div className="bg-black/20 backdrop-blur-sm border border-white/5 rounded-xl px-2 py-3 md:px-5 md:py-4 flex-1 min-w-0 text-center hover:-translate-y-1 transition-transform relative overflow-hidden group/accuracy">
                                 <div className="text-brand-primary font-black text-xl sm:text-2xl md:text-3xl leading-none mb-1.5 relative z-10">{chapterData?.chapter?.learning_analytics?.completed_topic_practices ?? 0}</div>
-                                <div className="text-[10px] sm:text-xs text-text-secondary uppercase font-bold tracking-widest relative z-10">PLAYS</div>
+                                <div className="text-[10px] sm:text-xs text-text-secondary uppercase font-bold tracking-widest relative z-10">Practices</div>
                             </div>
                         </div>
                     </div>
@@ -189,62 +203,78 @@ export default function ChapterDetailView({
 
                 {/* Chapter Quiz access follows the API's persisted unlock and content checks. */}
                 <div className="mb-8">
-                    <button
-                        type="button"
-                        onClick={() => onStartQuiz(null)}
-                        disabled={!isReady || isLoading || !!fetchError}
-                        className={`w-full py-5 md:py-6 px-5 sm:px-6 md:px-8 rounded-[2rem] flex items-center justify-center gap-3 sm:gap-4 md:gap-6 font-black border-2 border-b-[6px] transition-all duration-300 relative overflow-hidden group active:translate-y-0 ${
-                            isReady
-                                ? 'bg-brand-primary border-yellow-600 text-black hover:bg-yellow-400 shadow-[0_8px_30px_rgba(250,204,21,0.4)]'
-                                : 'bg-bg-surface border-border-subtle text-text-secondary cursor-not-allowed opacity-70'
-                        }`}
-                    >
-                        {isReady ? (
+                    {isReady ? (
+                        <button
+                            type="button"
+                            onClick={() => onStartQuiz(null)}
+                            disabled={isLoading || !!fetchError}
+                            className="w-full py-5 md:py-6 px-5 sm:px-6 md:px-8 rounded-[2rem] flex items-center justify-center gap-3 sm:gap-4 md:gap-6 font-black border-2 border-b-[6px] transition-all duration-300 relative overflow-hidden group active:translate-y-0 bg-brand-primary border-yellow-600 text-black hover:bg-yellow-400 shadow-[0_8px_30px_rgba(250,204,21,0.4)] cursor-pointer"
+                        >
                             <div className="absolute inset-0 bg-gradient-to-r from-white/0 via-white/20 to-white/0 opacity-50 group-hover:opacity-100 transition-opacity duration-500"></div>
-                        ) : (
-                            <div className="absolute inset-0 bg-gradient-to-r from-brand-primary/0 via-brand-primary/5 to-brand-primary/0 opacity-50 group-hover:opacity-100 transition-opacity duration-500"></div>
-                        )}
 
-                        <div className={`shrink-0 w-12 h-12 md:w-16 md:h-16 rounded-2xl flex items-center justify-center relative z-10 border-2 shadow-inner transition-colors ${
-                            isReady
-                                ? 'bg-black/10 border-black/20 text-black group-hover:bg-black/20'
-                                : 'bg-brand-primary/10 border-brand-primary/30 text-brand-primary group-hover:bg-brand-primary/20 group-hover:border-brand-primary/50'
-                        }`}>
-                            <TrendingUp className="w-6 h-6 md:w-8 md:h-8" />
-                        </div>
+                            <div className="shrink-0 w-12 h-12 md:w-14 md:h-14 rounded-2xl flex items-center justify-center relative z-10 border-2 shadow-inner transition-colors bg-black/10 border-black/20 text-black group-hover:bg-black/20">
+                                <TrendingUp className="w-6 h-6 md:w-7 md:h-7" />
+                            </div>
 
-                        <div className="flex flex-col items-start relative z-10 text-left flex-1 min-w-0">
-                            {isReady ? (
-                                <>
-                                    <span className="text-xl md:text-2xl drop-shadow-sm truncate w-full">Start Chapter Quiz</span>
-                                    <span className="text-[10px] md:text-xs font-black text-black/70 tracking-widest uppercase mt-1 leading-snug">Ready to earn Chapter XP.</span>
-                                </>
-                            ) : (
-                                <>
-                                    <span className="text-xl md:text-2xl text-white drop-shadow-md truncate w-full">Chapter Quiz Locked</span>
-                                    <span className="text-[10px] md:text-xs font-black text-brand-primary tracking-widest uppercase mt-1 flex items-center gap-1.5 flex-wrap leading-snug">
-                                        <AlertTriangle className="w-3 h-3 md:w-4 md:h-4 shrink-0" /> <span>Practise every concept and build a strong foundation to unlock the Chapter Quiz.</span>
+                            <div className="flex flex-col items-start relative z-10 text-left flex-1 min-w-0">
+                                <span className="text-xl md:text-2xl drop-shadow-sm truncate w-full">Start Chapter Quiz</span>
+                                <span className="text-[10px] md:text-xs font-black text-black/70 tracking-widest uppercase mt-1 leading-snug">Ready to earn Chapter XP.</span>
+                            </div>
+
+                            <div className="hidden md:flex shrink-0 relative z-10">
+                                <div className="w-10 h-10 rounded-full flex items-center justify-center border-2 transition-colors bg-black/10 border-black/20">
+                                    <Play className="w-4 h-4 ml-0.5 fill-black text-black" />
+                                </div>
+                            </div>
+                        </button>
+                    ) : (
+                        <div className="relative overflow-hidden w-full rounded-[1.75rem] border-2 border-brand-primary/35 bg-gradient-to-r from-brand-primary/15 via-bg-surface to-bg-surface p-5 sm:p-6 flex items-center gap-4 shadow-[0_8px_30px_rgba(250,204,21,0.08)]">
+                            {/* Decorative background SVG */}
+                            <svg
+                                aria-hidden="true"
+                                className="pointer-events-none absolute -right-4 -bottom-4 w-36 h-36 text-brand-primary opacity-[0.08]"
+                                viewBox="0 0 120 120"
+                                fill="none"
+                            >
+                                <circle cx="60" cy="60" r="48" stroke="currentColor" strokeWidth="2" strokeDasharray="6 6" />
+                                <circle cx="60" cy="60" r="32" stroke="currentColor" strokeWidth="2" />
+                                <path d="M60 22V32M60 88V98M22 60H32M88 60H98" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                            </svg>
+
+                            <div className="shrink-0 w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-brand-primary/15 border-2 border-brand-primary/40 flex items-center justify-center text-brand-primary relative z-10 shadow-inner">
+                                <Lock className="w-5 h-5 sm:w-6 sm:h-6" />
+                            </div>
+                            <div className="flex-1 min-w-0 relative z-10">
+                                <div className="flex items-center gap-2.5 flex-wrap">
+                                    <h3 className="text-base sm:text-lg font-black text-white leading-tight">Chapter Quiz Locked</h3>
+                                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-brand-primary/15 border border-brand-primary/30 text-brand-primary">
+                                        Locked
                                     </span>
-                                </>
-                            )}
-                        </div>
-
-                        <div className="hidden md:flex shrink-0 relative z-10">
-                            <div className={`w-10 h-10 rounded-full flex items-center justify-center border-2 transition-colors ${
-                                isReady ? 'bg-black/10 border-black/20' : 'bg-brand-primary/10 border-brand-primary/30'
-                            }`}>
-                                <Play className={`w-4 h-4 ml-0.5 ${isReady ? 'fill-black text-black' : 'fill-brand-primary text-brand-primary'}`} />
+                                </div>
+                                {(() => {
+                                    const pendingNote =
+                                        chapterData?.hero?.chapter_quiz_eligibility?.limitations?.[0]?.message
+                                        ?? 'Practise every concept and build a strong foundation to unlock the Chapter Quiz.';
+                                    return (
+                                        <p
+                                            title={pendingNote}
+                                            className="mt-1.5 flex items-center gap-1.5 text-xs sm:text-sm text-text-secondary truncate"
+                                        >
+                                            <span className="shrink-0 font-bold text-brand-primary">Pending:</span>
+                                            <span className="truncate">{pendingNote}</span>
+                                        </p>
+                                    );
+                                })()}
                             </div>
                         </div>
-                    </button>
-
+                    )}
                 </div>
 
                 {/* Topics / Concepts List */}
-                <Card variant="default" className="mb-10 p-6 md:p-8 flex flex-col relative overflow-hidden group">
+                <Card variant="default" className="mb-10 p-6 md:p-8 flex flex-col relative overflow-hidden">
                     <div className="mb-6">
-                        <h3 className="text-2xl font-black text-white tracking-tight flex items-center gap-2 mb-1"><Target className="w-6 h-6 text-brand-primary"/> Concept Training Grounds</h3>
-                        <p className="text-sm text-text-secondary font-bold">Practise every concept to prepare for the Chapter Quiz.</p>
+                        <h3 className="text-2xl font-black text-white tracking-tight flex items-center gap-2 mb-1"><Target className="w-6 h-6 text-brand-primary"/> Topics & Concepts</h3>
+                        <p className="text-sm text-text-secondary font-bold">Practise each concept to build mastery and unlock the Chapter Quiz.</p>
                     </div>
                     <div className="grid grid-cols-1 gap-4 relative z-10">
                         {isLoading ? (
@@ -252,20 +282,18 @@ export default function ChapterDetailView({
                         ) : fetchError ? (
                             <div role="alert" className="col-span-full py-8 text-center text-semantic-error">{fetchError}</div>
                         ) : topics.length > 0 ? topics.map((topic, index) => (
-                            <Card variant="interactive" key={topic.id}
-                                onClick={() => { if (topic.practice_capability?.can_start) onStartQuiz(topic, topics[index + 1] || null); }}
-                                role={topic.practice_capability?.can_start ? 'button' : undefined}
-                                tabIndex={topic.practice_capability?.can_start ? 0 : -1}
-                                aria-disabled={!topic.practice_capability?.can_start}
-                                onKeyDown={(event) => { if (topic.practice_capability?.can_start && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onStartQuiz(topic, topics[index + 1] || null); } }}
-                                className={`w-full p-5 flex flex-col group/topic gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2 focus-visible:ring-offset-bg-app ${topic.practice_capability?.can_start ? '' : 'cursor-default'}`}>
-                                <div className="flex flex-row items-start justify-between w-full gap-2">
+                            <LearningCard
+                                key={topic.id}
+                                practice
+                                lockedReason={topicLockReason(topic)}
+                                onOpen={() => onStartQuiz(topic, topics.slice(index + 1).find(next => !topicLockReason(next)) ?? null)}
+                                heading={
                                     <div className="flex-1 min-w-0 pr-2 sm:pr-4">
                                         <div className="flex items-start sm:items-center gap-2 sm:gap-3 mb-1">
                                             <div className="shrink-0 w-6 h-6 sm:w-8 sm:h-8 mt-0.5 sm:mt-0 rounded-md sm:rounded-lg bg-brand-primary/10 text-brand-primary font-black flex items-center justify-center text-xs sm:text-sm border border-brand-primary/30 shadow-inner">
                                                 {index + 1}
                                             </div>
-                                            <h4 className="font-black text-base sm:text-lg text-white group-hover/topic:text-brand-primary transition-colors leading-tight break-words">
+                                            <h4 className="font-black text-base sm:text-lg text-white group-hover/learning:text-brand-primary transition-colors leading-tight break-words">
                                                 {topic.title || 'Concept ' + topic.id}
                                             </h4>
                                         </div>
@@ -282,39 +310,14 @@ export default function ChapterDetailView({
                                             </p>
                                         )}
                                     </div>
-                                    <span aria-hidden="true" className={`shrink-0 w-8 h-8 sm:w-10 sm:h-10 bg-bg-surface border-2 border-brand-primary text-brand-primary rounded-lg sm:rounded-xl transition-colors flex items-center justify-center mt-0.5 sm:mt-0 ${topic.practice_capability?.can_start ? 'group-hover/topic:bg-brand-primary group-hover/topic:text-black' : 'opacity-40'}`}>
-                                        <Play className="w-3 h-3 sm:w-4 sm:h-4 fill-current ml-0.5" />
-                                    </span>
-                                </div>
-                                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-2 pt-3 border-t border-white/5">
-                                    {(() => {
-                                        const proficiency = topic.learning_analytics?.confirmed_proficiency ?? topic.proficiency?.status_code;
-                                        const variant = proficiency === 'proficient' || proficiency === 'advanced' ? 'active' : 'default';
-                                        const label = proficiency
-                                            ? proficiency.replaceAll('_', ' ').replace(/\b\w/g, letter => letter.toUpperCase())
-                                            : 'Not evaluated';
-                                        return (
-                                            <>
-                                                <Badge variant={variant} className="!text-[10px]">
-                                                    {label}
-                                                </Badge>
-                                                {!topic.practice_capability?.can_start && (
-                                                    <Badge variant="info" className="!text-[10px]">Content needed · Practice unavailable</Badge>
-                                                )}
-                                            </>
-                                        );
-                                    })()}
-                                    <div className="flex items-center gap-3 text-[10px] font-bold text-text-secondary uppercase tracking-widest ml-auto">
-                                        <span>Recent accuracy: <span className="text-brand-primary">{topic.recent_accuracy?.evidence_sufficient && topic.recent_accuracy.percentage != null
-                                            ? `${Math.round(topic.recent_accuracy.percentage)}%`
-                                            : topic.accuracy_summary?.recent?.evidence_sufficient && topic.accuracy_summary.recent.accuracy_percentage != null
-                                                ? `${Math.round(topic.accuracy_summary.recent.accuracy_percentage)}%`
-                                                : '—'}</span></span>
-                                        <span>•</span>
-                                        <span>Plays: {topic.attempts || 0}</span>
-                                    </div>
-                                </div>
-                            </Card>
+                                }
+                            >
+                                <StatStrip
+                                    accuracy={topic.accuracy_summary}
+                                    practices={topic.learning_analytics?.completed_topic_practices ?? topic.attempts ?? 0}
+                                    proficiency={topic.learning_analytics?.confirmed_proficiency ?? topic.proficiency?.status_code}
+                                />
+                            </LearningCard>
                         )) : (
                             <div className="col-span-full py-8 text-center text-text-secondary font-bold">
                                 No concepts found for this chapter.

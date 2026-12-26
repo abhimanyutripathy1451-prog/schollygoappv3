@@ -66,7 +66,7 @@ export function RecoveryCodeDisplay({
     };
 
     return (
-        <section aria-labelledby={titleId} className="mb-6 min-w-0 space-y-3 rounded-card border border-border-subtle bg-bg-surface-elevated p-4 text-left">
+        <section aria-labelledby={titleId} className="recovery-details mb-6 min-w-0 space-y-3 rounded-card border border-border-subtle bg-bg-surface-elevated p-4 text-left">
             <h3 id={titleId} className="font-semibold">{title}</h3>
             {description && <p className="text-sm text-text-secondary">{description}</p>}
             {isReplacementCode && <p className="text-sm font-semibold text-brand-primary">Your previous recovery code is no longer valid.</p>}
@@ -79,9 +79,9 @@ export function RecoveryCodeDisplay({
             <p className="text-sm text-text-secondary">
                 This code is shown once. Keep it private and store any downloaded copy securely. You’ll need it if you forget your PIN.
             </p>
-            <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap">
-                <Button type="button" variant="secondary" size="sm" onClick={copy}>Copy Recovery Details</Button>
-                <Button type="button" variant="secondary" size="sm" onClick={save}>Save Recovery Details</Button>
+            <div className="recovery-actions grid grid-cols-1 gap-2 sm:flex sm:flex-wrap">
+                <Button type="button" variant="secondary" size="sm" onClick={copy} aria-label="Copy Recovery Details">Copy <span className="ml-1">Recovery Details</span></Button>
+                <Button type="button" variant="secondary" size="sm" onClick={save} aria-label="Save Recovery Details">Save <span className="ml-1">Recovery Details</span></Button>
             </div>
             <p role="status" className="text-sm text-text-secondary">{feedback}</p>
             <label className="flex items-center gap-2 text-sm">

@@ -7,18 +7,21 @@ const origin = 'https://app.schollygo.com';
 const lifetime = 1296000;
 const first = { username: 'first' };
 
-async function setup(t, logoutResponse = () => new Response(null, { status: 204 })) {
+async function setup(t, logoutResponse = () => new Response(null, { status: 204 }), behindIngress = false) {
     let now = 1000;
     const calls = [];
     const proxy = createSessionProxy({
-        origin, database: ':memory:', now: () => now,
+        origin, behindIngress, database: ':memory:', now: () => now,
         async upstream(url, init) {
             assert.equal(url.origin, 'https://api.schollygo.com');
             calls.push({ url, init });
             const payload = JSON.parse(init.body || '{}');
+            if (url.pathname.endsWith('/verify-recovery')) return Response.json({ verified: true, username: 'first' });
             if (payload.reject) return Response.json({}, { status: 401 });
             if (url.pathname.endsWith('/login') || url.pathname.endsWith('/signup')) {
-                return Response.json({ username: payload.username, token_type: 'bearer',
+                const mobile = payload.username === '9876543210';
+                if (mobile) payload.username = 'first';
+                return Response.json({ username: payload.username, mobile_login: mobile, token_type: 'bearer',
                     access_token: 'secret-' + payload.username, expires_in: payload.duration ?? lifetime * 2,
                     recovery_code: 'fixture-code', refresh_token: 'private' });
             }
@@ -148,4 +151,49 @@ test('reject cross-origin writes and unauthenticated protected requests before f
     }
     assert.equal((await call('me')).status, 401);
     assert.equal(calls.length, 0);
+});
+
+test('mobile login binds the session to the canonical username', async t => {
+    const { call } = await setup(t);
+    const login = await call('login', '', { username: '9876543210' });
+    assert.deepEqual(login.data, { username: 'first', mobile_login: true });
+    assert.equal((await call('me', login.cookie)).data.username, 'first');
+    assert.equal((await call('signup', '', { username: '9876543210' })).status, 502);
+});
+
+test('recovery verification works without a cookie and leaves existing sessions active', async t => {
+    const { call } = await setup(t);
+    const session = await call('login', '', first);
+    const payload = { identifier: '9876543210', recovery_code: 'fixture-code' };
+    const result = await call('verify-recovery', '', payload);
+    assert.deepEqual(result.data, { verified: true, username: 'first' });
+    assert.equal(result.setCookie, null);
+    assert.equal((await call('me', session.cookie)).status, 200);
+    assert.equal((await call('verify-recovery', '', payload, 'https://invalid.example')).status, 403);
+});
+
+test('direct sessions ignore all client-provided proxy headers', async t => {
+    const { call, calls } = await setup(t);
+    await call('login', '', first, origin, {
+        'X-Forwarded-For': '192.0.2.1', 'X-Real-IP': '192.0.2.2',
+        'X-SchollyGo-Client-IP': '192.0.2.3', Forwarded: 'for=192.0.2.4'
+    });
+    assert.equal(calls[0].init.headers['X-Forwarded-For'], '127.0.0.1');
+    assert.equal(calls[0].init.headers.Forwarded, undefined);
+});
+
+test('private ingress forwards only one valid address on authentication requests', async t => {
+    const { call, calls } = await setup(t, undefined, true);
+    for (const [path, ip] of [['login', '192.0.2.5'], ['signup', '2001:db8::5'], ['verify-recovery', '192.0.2.6']]) {
+        const result = await call(path, '', first, origin, {
+            'X-SchollyGo-Client-IP': ip, 'X-Forwarded-For': '192.0.2.1', 'X-Real-IP': '192.0.2.2'
+        });
+        assert.equal(result.status, 200);
+        assert.equal(calls.at(-1).init.headers['X-Forwarded-For'], ip);
+    }
+    for (const ip of ['', 'invalid', '192.0.2.1, 192.0.2.2', 'fe80::1%eth0']) {
+        const result = await call('login', '', first, origin, ip ? { 'X-SchollyGo-Client-IP': ip } : {});
+        assert.equal(result.status, 400);
+    }
+    assert.equal(calls.length, 3);
 });

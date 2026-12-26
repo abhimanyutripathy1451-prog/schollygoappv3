@@ -1,3 +1,4 @@
+import ChapterView from '../src/views/learning/ChapterView';
 import ProfileView from '../src/views/dashboard/ProfileView';
 import App from '../src/App';
 import SignupView from '../src/views/auth/SignupView';
@@ -7,7 +8,7 @@ import { StrictMode, useState, type ComponentProps, type ReactNode } from 'react
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { PinInput } from '../src/components/ui/PinInput';
-import { RecoveryModal } from '../src/components/ui/RecoveryModal';
+import { RecoveryCard } from '../src/components/ui/RecoveryCard';
 import { AccountSecurity } from '../src/views/dashboard/AccountSecurity';
 import { RecoveryCodeDisplay } from '../src/components/ui/RecoveryCodeDisplay';
 import { API_BASE, onlineFetch } from '../src/config/api';
@@ -15,6 +16,7 @@ import { useAppStore } from '../src/stores/appStore';
 import { AuthProvider, useAuthStore } from '../src/stores/auth';
 import '../src/index.css';
 
+const pause = (ms = 30) => new Promise(resolve => setTimeout(resolve, ms));
 const fixture = document.querySelector<HTMLElement>('#fixture')!;
 const root = createRoot(fixture);
 const testWidth = Number(new URLSearchParams(location.search).get('width'));
@@ -112,7 +114,10 @@ await run('PIN masks by default, toggles visibility, and renders accessible fiel
     check(document.activeElement === input && getComputedStyle(input).boxShadow !== 'none', 'The focused field should have a visible ring');
     button('Show PIN').focus();
     check(document.activeElement === button('Show PIN'), 'The visibility button should be keyboard focusable');
+    check(query('.pin-boxes').children.length === 6, 'Expected six segments');
+    check(button('Show PIN').type === 'button', 'Eye must not submit');
     click(button('Show PIN'));
+    check(button('Hide PIN').getAttribute('aria-pressed') === 'true', 'Reveal state must be accessible');
     check(input.type === 'text', 'Show PIN should reveal input');
     click(button('Hide PIN'));
     check(input.type === 'password', 'Hide PIN should mask input again');
@@ -126,6 +131,13 @@ await run('PIN supports disabled and read-only states', () => {
     paste(input, '048267');
     render(<ControlledPin readOnly value="048267" onChange={() => changes++} />);
     input = query<HTMLInputElement>('input');
+    paste(input, '123456');
+    input.focus();
+    check(input.readOnly, 'Explicit read-only PIN must survive focus');
+    render(<ControlledPin readOnly autoComplete="off" value="048267" onChange={() => changes++} />);
+    input = query<HTMLInputElement>('input');
+    input.blur();
+    input.focus();
     paste(input, '123456');
     check(input.readOnly && input.value === '048267' && changes === 0, 'Disabled or read-only paste must not change the PIN');
 });
@@ -232,12 +244,39 @@ await run('Reset and regeneration preserve the returned code and clear it after 
     try {
         window.fetch = async (input, init) => {
             if (String(input).endsWith('/auth/me')) return Response.json({ username });
+            if (String(input).endsWith('/auth/verify-recovery')) {
+                const payload = JSON.parse(String(init?.body));
+                check(payload.identifier === '9876543210' && payload.recovery_code === 'previous-code'
+                    && !('new_pin' in payload), 'Verify only mobile and recovery code');
+                return Response.json({ verified: true, username });
+            }
             requests.push({ url: new URL(String(input), location.href), init });
             return Response.json({ recovery_code: code, username, login_required: true });
         };
-        render(<AuthProvider><RecoveryModal apiBase={API_BASE} initialUsername={' Sample_Student '} onClose={() => {}}
+        render(<AuthProvider><RecoveryCard apiBase={API_BASE} initialUsername={' Sample_Student '} onClose={() => {}}
             onReturnToLogin={value => { returnedUsername = value; }} /></AuthProvider>);
-        enter(query('#recoveryCode'), 'previous-code');
+        const card = query<HTMLElement>('.recovery-card');
+        check(card.scrollWidth <= card.clientWidth, 'Recovery card should fit without horizontal scroll');
+        check(!fixture.querySelector('#recoveryPin') && fixture.textContent.includes('Detected username'), 'Identify username before requesting PIN');
+        for (const numeric of ['123456', '1234567890', '123456789012']) {
+            enter(query('#recoveryUsername'), numeric);
+            check(fixture.textContent.includes('Detected username'), 'Legacy numeric username should be accepted');
+        }
+        enter(query('#recoveryUsername'), '+91 98765 43210');
+        check(fixture.textContent.includes('Detected Indian mobile number'), 'Identify mobile without a toggle');
+        const resetTop = button('Verify Code').getBoundingClientRect().top;
+        click(button('Verify Code'));
+        check(!requests.length && fixture.textContent.includes('Enter your recovery code.'), 'Missing recovery code must block reset');
+        check(button('Verify Code').getBoundingClientRect().top === resetTop, 'Validation should not move the reset button');
+        paste(query('#recoveryCode'), 'Recovery Code: previous-code');
+        click(button('Verify Code'));
+        await waitFor(() => fixture.querySelector('#recoveryPin'), 'Expected PIN after mobile verification');
+        await settle(); // Let the newly mounted PIN fields initialize their masked state.
+        check(card.querySelectorAll('.pin-boxes span').length === 12, 'Expected two segmented PIN fields');
+        click(button('Show PIN'));
+        check(query<HTMLInputElement>('#recoveryPin').type === 'text'
+            && query<HTMLInputElement>('#recoveryConfirmation').type === 'password', 'Toggles must be independent');
+        click(button('Hide PIN'));
         paste(query('#recoveryPin'), '09-3826');
         enter(query('#recoveryConfirmation'), '093826');
         click(button('Reset PIN'));
@@ -275,7 +314,6 @@ await run('Reset and regeneration preserve the returned code and clear it after 
     }
 });
 
-const pause = (ms = 30) => new Promise(resolve => setTimeout(resolve, ms));
 async function waitFor(condition: () => unknown, description: string) {
     for (let attempt = 0; attempt < 100; attempt++) {
         if (condition()) return;
@@ -291,8 +329,9 @@ await run('Signup checks availability, rejects invalid input and duplicates, and
     const originalFetch = window.fetch;
     const sessionKey = 'schollygo_session';
     const signupUsername = 'sample_student';
-    const signupPin = '093826';
+    const signupPin = '000000';
     const requests: URL[] = [];
+    let catalogAttempts = 0;
     const signupBodies: Record<string, unknown>[] = [];
     let releaseStale!: (response: Response) => void;
     let finishSignup!: (response: Response) => void;
@@ -302,7 +341,18 @@ await run('Signup checks availability, rejects invalid input and duplicates, and
         window.fetch = async (input, init) => {
             const url = new URL(String(input), location.href);
             requests.push(url);
-            if (url.pathname.endsWith('/curriculums')) return Response.json([{ code: 'CBSE-8', name: 'Class 8', board: 'CBSE', grade: '8' }]);
+            if (url.pathname.endsWith('/curriculums')) {
+                if (++catalogAttempts === 1) return new Response(null, { status: 503 });
+                const base = { type: 'school_board', medium: 'English', stream: null, board: 'CBSE', grade: '8' };
+                return Response.json([
+                    { ...base, code: 'CBSE-8' },
+                    { ...base, code: 'CGBSE-5', board: 'CGBSE', grade: '5' },
+                    { ...base, code: 'SCI', grade: '11', stream: 'Science' },
+                    { ...base, code: 'COM', grade: '11', stream: 'Commerce' },
+                    { ...base, code: 'EXAM', grade: '9', type: 'competitive_exam' },
+                    { ...base, code: 'HIN', grade: '10', medium: 'Hindi' },
+                ]);
+            }
             if (url.pathname.endsWith('/check-username')) {
                 const value = url.searchParams.get('username');
                 if (value === 'older_name') return new Promise(resolve => { releaseStale = resolve; });
@@ -319,6 +369,11 @@ await run('Signup checks availability, rejects invalid input and duplicates, and
             throw new Error('Unexpected mock request');
         };
         render(<AuthProvider><SignupView onContinueToDashboard={() => dashboard++} onToggleLogin={() => login++} /></AuthProvider>);
+        for (const invalid of ['1234567890', '9876543210', '123_456', '___']) {
+            enter(query('#userId'), invalid);
+            click(button('Continue'));
+            check(fixture.textContent.includes('at least one letter in your username'), 'New usernames need a letter');
+        }
         enter(query('#userId'), ' Older_Name ');
         await waitFor(() => releaseStale, 'Older username check did not start');
         enter(query('#userId'), ' Taken_Name ');
@@ -329,47 +384,77 @@ await run('Signup checks availability, rejects invalid input and duplicates, and
         click(button(signupUsername));
         await waitFor(() => requests.some(url => url.searchParams.get('username') === signupUsername), 'Suggestion was not rechecked');
         await pause();
-        click(button('CONTINUE'));
-        await waitFor(() => fixture.textContent.includes('School Boards'), 'Curriculum step did not open: ' + fixture.textContent.slice(-450));
-        click(query('button[role="radio"]'));
-        const curriculum = query<HTMLSelectElement>('#curriculumSelect');
-        flushSync(() => {
-            curriculum.value = 'CBSE-8';
-            curriculum.dispatchEvent(new Event('change', { bubbles: true }));
-        });
-        click(button('CONTINUE'));
+        click(button('Continue'));
+        await waitFor(() => fixture.textContent.includes('Could not load curriculums'), 'Catalog error did not appear');
+        check(!fixture.textContent.includes('Competitive Exams'), 'Exam card should be hidden');
+        check(button('Continue').disabled, 'Cannot advance without the catalog');
+        enter(query('#schoolName'), 'Sample School');
+        click(button('Retry'));
+        await waitFor(() => fixture.querySelector('#boardSelect'), 'Retry did not load the catalog');
+        check(catalogAttempts === 2 && fixture.textContent.includes('Medium of instruction: English'), 'Missing English medium');
+        check(query<HTMLInputElement>('#schoolName').value === 'Sample School', 'Retry cleared school name');
+        function choose(id: string, value: string) {
+            const radio = query<HTMLInputElement>(`#${id} input[type="radio"][value="${value}"]`);
+            click(radio.closest('label')!);
+            check(radio.checked, 'Selected pill must be checked');
+            check(radio.closest('label')!.offsetHeight >= 44, 'Pill should be a comfortable tap target');
+        }
+        const grades = () => Array.from(fixture.querySelectorAll<HTMLInputElement>('#gradeSelect input'), o => o.value).join(',');
+        check(!fixture.querySelector('#boardSelect select, #gradeSelect'), 'Only board pills should appear initially');
+        choose('boardSelect', 'CBSE');
+        check(grades() === '8,11', 'Excluded grades must stay hidden');
+        choose('gradeSelect', '8');
+        check(!fixture.querySelector('#streamSelect'), 'Grade without streams should skip the stream field');
+        choose('gradeSelect', '11');
+        click(button('Continue'));
+        check(fixture.textContent.includes('Please select a stream'), 'Stream must be selected');
+        choose('streamSelect', 'SCI');
+        choose('boardSelect', 'CGBSE');
+        check(grades() === '5' && !fixture.querySelector('#streamSelect'), 'Board change must reset grade and stream');
+        choose('boardSelect', 'CBSE');
+        choose('gradeSelect', '11');
+        check(!fixture.querySelector('#streamSelect input:checked'), 'Old stream survived board change');
+        choose('streamSelect', 'COM');
+        click(button('Continue'));
         await waitFor(() => fixture.querySelector('#mobile'), 'Account details did not open');
         enter(query('#fullName'), 'Sample Student');
         enter(query('#mobile'), '5000000000');
-        click(button('CREATE ACCOUNT'));
+        click(button('Create Account'));
         check(fixture.textContent.includes('10 digits starting with 6, 7, 8, or 9'), 'Invalid mobile should be rejected');
         check(!requests.some(url => url.searchParams.has('mobile')), 'Invalid mobile should not be checked');
         enter(query('#mobile'), '6000000000');
         await waitFor(() => fixture.textContent.includes('This mobile number is already registered'), 'Unavailable mobile was not shown');
         enter(query('#mobile'), '9876504321');
         await waitFor(() => fixture.textContent.includes('Mobile number is available'), 'Available mobile was not shown');
-        enter(query('#signupPin'), '258000');
-        enter(query('#signupPinConfirmation'), '258000');
-        click(button('CREATE ACCOUNT'));
-        check(fixture.textContent.includes('less predictable PIN') && signupBodies.length === 0, 'Common PIN should be rejected');
+        check(fixture.querySelectorAll('.signup-pins .pin-boxes span').length === 12, 'Expected two sets of six PIN boxes');
+        check(fixture.querySelectorAll('.signup-pins button[aria-label="Show PIN"]').length === 2, 'Missing signup PIN toggles');
+        click(button('Show PIN'));
+        check(query<HTMLInputElement>('#signupPin').type === 'text' && query<HTMLInputElement>('#signupPinConfirmation').type === 'password', 'Independent signup PIN visibility');
+        click(button('Hide PIN'));
         enter(query('#signupPin'), signupPin);
+        enter(query('#signupPinConfirmation'), '12345');
+        click(button('Create Account'));
+        check(signupBodies.length === 0, 'Incomplete confirmation must block signup');
         enter(query('#signupPinConfirmation'), '083926');
-        click(button('CREATE ACCOUNT'));
+        click(button('Create Account'));
         check(fixture.textContent.includes('PINs do not match') && signupBodies.length === 0, 'Mismatched PIN should be rejected');
         enter(query('#signupPinConfirmation'), signupPin);
         click(button('Have an invite code?'));
         enter(query('#inviteCode'), 'invalid');
         await waitFor(() => fixture.textContent.includes('Invalid student code'), 'Invalid referral was not shown');
-        click(button('CREATE ACCOUNT'));
+        click(button('Create Account'));
         check(signupBodies.length === 0, 'Invalid referral must block signup');
         enter(query('#inviteCode'), 'sgvalid');
         await waitFor(() => fixture.textContent.includes('Valid student invite code'), 'Valid referral was not shown');
-        const create = button('CREATE ACCOUNT');
+        const create = button('Create Account');
         flushSync(() => { create.click(); create.click(); });
         await waitFor(() => signupBodies.length > 0, 'Signup did not start');
         check(signupBodies.length === 1, 'Only one signup request should be sent');
         check(signupBodies[0].username === signupUsername && signupBodies[0].pin === signupPin
             && signupBodies[0].pin_confirmation === signupPin && signupBodies[0].mobile === '9876504321' && signupBodies[0].invite_code === 'SGVALID'
+            && signupBodies[0].school === 'Sample School' && signupBodies[0].curriculum_code === 'COM'
+            && signupBodies[0].board === 'CBSE' && signupBodies[0].grade === '11'
+            && signupBodies[0].medium === 'English' && signupBodies[0].stream === 'Commerce'
             && !('email' in signupBodies[0]), 'Signup body should match the approved contract');
         finishSignup(Response.json({ detail: 'Mobile number is already registered.' }, { status: 409 }));
         await waitFor(() => fixture.textContent.includes('This mobile number is already registered'), 'Mobile conflict did not bind to its field');
@@ -378,11 +463,21 @@ await run('Signup checks availability, rejects invalid input and duplicates, and
         await waitFor(() => fixture.textContent.includes('Mobile number is available'), 'Updated mobile was not checked');
         enter(query('#signupPin'), signupPin);
         enter(query('#signupPinConfirmation'), signupPin);
-        click(button('CREATE ACCOUNT'));
+        click(button('Create Account'));
         await waitFor(() => signupBodies.length === 2, 'Second signup did not start');
         finishSignup(Response.json({ username: signupUsername, roll_number: 'SG-8-001', recovery_code: code }));
         await waitFor(() => fixture.querySelector('dd'), 'Registration recovery code did not appear');
         const next = button('Continue to Dashboard');
+        const content = query('.signup-content');
+        const actions = query('.recovery-actions');
+        check(content.scrollWidth <= content.clientWidth && getComputedStyle(content).overflowX === 'visible',
+            'Recovery content must fit without an internal scrollbar');
+        check(actions.children[0].getBoundingClientRect().top === actions.children[1].getBoundingClientRect().top,
+            'Copy and Save should share one row');
+        check(query('input[type=checkbox]').offsetHeight === 18 && next.offsetHeight === 50,
+            'Recovery checkbox and primary action should use the auth dimensions');
+        check(query('.signup-card').offsetWidth === Math.min(456, query('.auth-page').clientWidth - 32),
+            'Signup should match the responsive login card width');
         check(next.disabled && dashboard === 0 && query('dd:last-child').textContent === code, 'Acknowledgement must gate the exact code');
         check(hasPendingSignupRecovery(await signupRecoveryKey(signupUsername)) && localStorage.getItem(sessionKey) === null, 'Only the pending marker should be stored');
         const stored = JSON.stringify({ ...localStorage, ...sessionStorage });
@@ -398,6 +493,60 @@ await run('Signup checks availability, rejects invalid input and duplicates, and
         window.fetch = originalFetch;
         setPendingSignupRecovery(await signupRecoveryKey(signupUsername), false);
         localStorage.removeItem(sessionKey);
+    }
+});
+
+await run('Forgot PIN replaces the login card and Back preserves identity but clears the PIN', async () => {
+    const originalFetch = window.fetch;
+    try {
+        window.fetch = async input => String(input).endsWith('/auth/verify-recovery')
+            ? Response.json({ verified: true, username })
+            : String(input).endsWith('/auth/reset-pin')
+            ? Response.json({ recovery_code: code, username, login_required: true })
+            : new Response(null, { status: 401 });
+        render(<AuthProvider><App /></AuthProvider>);
+        await waitFor(() => fixture.querySelector('#loginUsername'), 'Expected login');
+        await pause();
+        const layout = query('.auth-page');
+        const bounds = query('.login-card').getBoundingClientRect();
+        enter(query('#loginUsername'), username);
+        enter(query('#loginPin'), '093826');
+        for (const browserBack of [false, true]) {
+            check(query<HTMLInputElement>('#loginUsername').value === username, 'Username missing before opening recovery');
+            click(button('Forgot PIN?'));
+            await waitFor(() => fixture.querySelector('#recoveryUsername'), 'Expected recovery');
+            const recovery = query('.recovery-card').getBoundingClientRect();
+            check(layout === query('.auth-page') && !fixture.querySelector('dialog, #loginPin'), 'Expected one shared layout');
+            check(recovery.width === bounds.width && recovery.left === bounds.left, `Recovery card alignment changed ${bounds.left} ${bounds.width} -> ${recovery.left} ${recovery.width}`);
+            check(query<HTMLInputElement>('#recoveryUsername').value === username, 'Expected username prefill');
+            if (browserBack) window.history.back();
+            else click(button('Back to Sign In'));
+            await waitFor(() => fixture.querySelector('#loginUsername') && !history.state?.pinRecovery, 'Expected return to login');
+            check(query<HTMLInputElement>('#loginUsername').value === username && !query<HTMLInputElement>('#loginPin').value,
+                'Only the username should be retained');
+        }
+        click(button('Forgot PIN?'));
+        await waitFor(() => fixture.querySelector('#recoveryCode'), 'Recovery should reopen');
+        enter(query('#recoveryCode'), 'previous-code');
+        click(button('Verify Code'));
+        await waitFor(() => fixture.querySelector('#recoveryPin'), 'Expected PIN after verification');
+        enter(query('#recoveryPin'), '093826');
+        enter(query('#recoveryConfirmation'), '093826');
+        click(button('Reset PIN'));
+        await waitFor(() => fixture.textContent.includes(code), 'Expected replacement code');
+        const back = new Promise<void>(resolve => window.addEventListener('popstate', () => resolve(), { once: true }));
+        window.history.back();
+        await back;
+        check(fixture.textContent.includes(code) && button('Continue to Login').disabled,
+            'Back should preserve the replacement code until saved');
+        click(query('input[type="checkbox"]'));
+        click(button('Continue to Login'));
+        await waitFor(() => fixture.querySelector('#loginUsername') && !history.state?.pinRecovery, 'Return after saving');
+        check(!fixture.textContent.includes(code) && fixture.textContent.includes('Sign in with your new PIN.'),
+            'Expected a sign-in notice and no replacement code');
+    } finally {
+        render(null);
+        window.fetch = originalFetch;
     }
 });
 
@@ -428,12 +577,18 @@ await run('Login preserves PIN digits, protects against duplicate submits and ha
             });
         };
         mount();
+        const submitTop = button('Sign In').getBoundingClientRect().top;
+        check(button('Sign In').getBoundingClientRect().bottom <= window.innerHeight, `Sign In should fit the viewport ${button('Sign In').getBoundingClientRect().bottom} of ${innerHeight} scroll ${scrollY}`);
+        for (const target of [button('Forgot PIN?'), button('Show PIN'), button('Sign In')]) {
+            check(target.offsetHeight >= 44 && target.offsetWidth >= 44, 'Login tap target too small');
+        }
         click(button('Forgot PIN?'));
         check(navigate === 'recover-pin', 'Forgot PIN should open recovery');
         logIn();
         await waitFor(() => fixture.textContent.includes('Incorrect username or PIN'), 'Expected generic credential error');
+        check(Math.abs(button('Sign In').getBoundingClientRect().top - submitTop) < 1, 'Feedback shifted sign in');
         check(requests === 1 && !fixture.textContent.includes('Internal fixture detail'), 'Duplicate login or internal error leaked');
-        check(JSON.stringify(credentials) === JSON.stringify({ username: loginUsername, pin: '093826' }), 'Login should normalize username and preserve PIN');
+        check(JSON.stringify(credentials) === JSON.stringify({ username: loginUsername, login_method: 'username', pin: '093826' }), 'Login should normalize username and preserve PIN');
         check(query<HTMLInputElement>('#loginPin').value === '', 'Failed login must clear PIN');
         response = async () => { throw new TypeError('fixture unavailable'); };
         logIn();
@@ -442,14 +597,57 @@ await run('Login preserves PIN digits, protects against duplicate submits and ha
         logIn();
         await waitFor(() => fixture.textContent.includes('Try again in'), 'Expected rate-limit countdown');
         check(button('Sign In').disabled, 'Rate limit should disable sign-in');
+        enter(query('#loginUsername'), 'other_student');
+        check(!button('Sign In').disabled, 'Another student should be able to sign in');
+        enter(query('#loginUsername'), loginUsername);
+        check(button('Sign In').disabled, 'Returning to a limited account should restore the countdown');
         mount();
         response = async () => Response.json({ username: loginUsername, access_token: 'invalid-fixture', expires_in: 73 });
         logIn();
         await waitFor(() => fixture.textContent.includes('Could not start your session'), 'Incomplete grant should be rejected');
         check(localStorage.getItem(sessionKey) === null, 'Incomplete grant must not be persisted');
-        response = async () => Response.json({ username: loginUsername });
+        const beforeSwitch = requests;
+        enter(query('#loginUsername'), '9876543210');
+        logIn();
+        check(requests === beforeSwitch && fixture.textContent.includes('Choose Mobile Number'), 'Reject mobile in username mode');
+        click(query('button[aria-label="Clear username"]'));
+        check(!query<HTMLInputElement>('#loginUsername').value && document.activeElement === query('#loginUsername'),
+            'Clear username and restore focus');
+        click(button('Mobile Number'));
+        check(query<HTMLInputElement>('#loginMobile').inputMode === 'numeric' && !query<HTMLInputElement>('#loginPin').value,
+            'Switch to numeric keyboard and clear PIN');
+        for (const invalid of ['1234567890', 'username', '987654321', '98765432101']) {
+            enter(query('#loginMobile'), invalid);
+            logIn();
+            check(requests === beforeSwitch && fixture.textContent.includes('Enter 10 digits'), 'Invalid mobile submitted');
+        }
+        check(query('#loginCountry').textContent === 'IN +91', 'Expected fixed India prefix');
+        check(!!button('Sign Up').closest('.login-card'), 'Signup belongs inside the card');
+        check(Math.abs(button('Show PIN').getBoundingClientRect().top -
+            query('label[for="loginPin"]').getBoundingClientRect().top) < 2, 'PIN toggle should align with label');
+        const phone = query<HTMLInputElement>('#loginMobile');
+        phone.focus();
+        check(phone.maxLength === 10 && !phone.checkValidity(), 'Enforce ten digits');
+        enter(phone, '98');
+        enter(phone, '98a!');
+        check(phone.value === '98', 'Ignore letters and punctuation');
+        phone.select();
+        paste(phone, '98765432109');
+        check(phone.value === '98', 'Reject excessive pasted digits');
+        click(query('button[aria-label="Clear mobile number"]'));
+        check(!String(phone.value) && document.activeElement === phone, 'Clear mobile and restore focus');
+        paste(phone, '+44 9876543210');
+        check(!String(phone.value) && fixture.textContent.includes('Indian mobile'), 'Reject foreign prefix');
+        enter(phone, '5123456789');
+        check(!String(phone.value), 'Reject invalid Indian starting digit');
+        check(button('Show PIN').querySelector('span')!.offsetWidth > 20, 'Show PIN label must be visible');
+        phone.select();
+        paste(phone, '+91 98765 43210');
+        check(phone.checkValidity() && String(phone.value) === '9876543210', 'Store only ten national digits');
+        response = async () => Response.json({ username: loginUsername, mobile_login: true });
         logIn();
         await waitFor(() => signedIn === 1, 'Valid login should initialize the session');
+        check(JSON.stringify(credentials) === JSON.stringify({ username: '9876543210', login_method: 'mobile', pin: '093826' }), 'Mobile mode payload');
         check(query<HTMLInputElement>('#loginPin').value === '' && localStorage.getItem(sessionKey) === null, 'Successful login must clear PIN without storing a token');
         check(fixture.scrollWidth <= fixture.clientWidth, 'Login view should fit the tested width');
     } finally {
@@ -504,25 +702,27 @@ await run('Recovery rejects invalid input, hides credential details and rejects 
     try {
         window.fetch = async input => {
             if (String(input).endsWith('/auth/me')) return new Response(null, { status: 401 });
+            if (String(input).endsWith('/auth/verify-recovery') && mode === 200) {
+                return Response.json({ verified: true, username });
+            }
             requests++;
             return Response.json({ detail: 'Internal fixture detail' }, { status: mode });
         };
-        render(<AuthProvider><RecoveryModal apiBase={API_BASE} initialUsername=" Sample_Student " onClose={() => {}}
+        render(<AuthProvider><RecoveryCard apiBase={API_BASE} initialUsername=" Sample_Student " onClose={() => {}}
             onReturnToLogin={(_, confirmed = true) => { returned = !confirmed; }} /></AuthProvider>);
-        click(button('Reset PIN'));
-        check(requests === 0 && fixture.textContent.includes('Enter your recovery code'), 'Missing recovery code must block reset');
+        click(button('Verify Code'));
+        check(requests === 0 && fixture.textContent.includes('Enter your recovery code'), 'Missing code must block verification');
         enter(query('#recoveryCode'), 'example-recovery-code');
+        submit(query('form'));
+        submit(query('form'));
+        await waitFor(() => fixture.textContent.includes('Check your username or mobile number'), 'Expected generic recovery error');
+        check(requests === 1 && !fixture.textContent.includes('Internal fixture detail') && !fixture.querySelector('#recoveryPin'),
+            'Failed verification must not expose PIN inputs or internal details');
+        mode = 200;
+        click(button('Verify Code'));
+        await waitFor(() => fixture.querySelector('#recoveryPin'), 'Expected PIN after verification');
         enter(query('#recoveryPin'), '258000');
         enter(query('#recoveryConfirmation'), '258000');
-        click(button('Reset PIN'));
-        check(requests === 0 && fixture.textContent.includes('less predictable PIN'), 'Predictable PIN must block reset');
-        enter(query('#recoveryPin'), '093826');
-        enter(query('#recoveryConfirmation'), '093826');
-        submit(query('form'));
-        submit(query('form'));
-        await waitFor(() => fixture.textContent.includes('Check your username, recovery code, and new PIN'), 'Expected generic recovery error');
-        check(requests === 1 && !fixture.textContent.includes('Internal fixture detail'), 'Reset duplicated or leaked details');
-        mode = 200;
         click(button('Reset PIN'));
         await waitFor(() => fixture.textContent.includes('Could not confirm PIN reset'), 'Incomplete reset response must not claim success');
         click(button('Go to Login'));
@@ -533,16 +733,13 @@ await run('Recovery rejects invalid input, hides credential details and rejects 
     }
 });
 
-await run('Profile edits use the authenticated student, preserve email semantics and require PIN for mobile changes', async () => {
+await run('Profile edits use the authenticated student, preserve email semantics and keep the registered mobile read-only', async () => {
     const originalFetch = window.fetch;
     const sessionKey = 'schollygo_session';
     const studentId = 'profile-fixture-uuid';
     let saved = { id: studentId, username, full_name: 'Sample Student', mobile: '6000000100', grade: '8',
         curriculum_code: 'CBSE-8', email: null as string | null };
     const changes: Record<string, unknown>[] = [];
-    let stale!: (response: Response) => void;
-    let mobileResult = 401;
-    let availabilityChecks = 0;
     let auth!: ReturnType<typeof useAuthStore>;
     function ProfileProbe() {
         auth = useAuthStore();
@@ -552,12 +749,6 @@ await run('Profile edits use the authenticated student, preserve email semantics
         const before = localStorage.getItem(sessionKey);
         window.fetch = async (input, init) => {
             const url = new URL(String(input), location.href);
-            if (url.pathname.endsWith('/auth/check-mobile')) {
-                availabilityChecks++;
-                const mobile = url.searchParams.get('mobile');
-                if (mobile === '7000000100') return new Promise(resolve => { stale = resolve; });
-                return Response.json({ available: mobile !== '8000000100' });
-            }
             check(init?.credentials === 'same-origin' && !new Headers(init?.headers).has('Authorization'), 'Profile request must authenticate');
             check(url.search === '', 'Protected profile requests must omit identity and credential query parameters');
             if (url.pathname.endsWith('/auth/me')) return Response.json(saved);
@@ -565,12 +756,8 @@ await run('Profile edits use the authenticated student, preserve email semantics
             const change = JSON.parse(String(init.body));
             changes.push(change);
             check(!('username' in change) && !('student_id' in change), 'Profile writes must not supply identity fields');
-            if ('mobile' in change) {
-                if (mobileResult !== 200) return Response.json({ detail: 'untrusted fixture detail' }, { status: mobileResult });
-                saved = { ...saved, mobile: change.mobile };
-            } else {
-                saved = { ...saved, ...change };
-            }
+            check(!('mobile' in change) && !('current_pin' in change), 'Profile writes cannot change mobile');
+            saved = { ...saved, ...change };
             return Response.json({ user: saved });
         };
         render(<AuthProvider><ProfileProbe /></AuthProvider>);
@@ -589,50 +776,13 @@ await run('Profile edits use the authenticated student, preserve email semantics
         click(button('Save Changes'));
         await waitFor(() => changes[1]?.email === null && fixture.textContent.includes('Edit Profile'), 'Clearing email should send null');
         click(button('CONTINUE'));
-        await waitFor(() => fixture.textContent.includes('Change Mobile Number'), 'Contact section did not open');
-        click(button('Change Mobile Number'));
-        enter(query('#newProfileMobile'), '5000000100');
-        check(query('#newProfileMobile').getAttribute('aria-invalid') === 'true', 'Invalid prefix should show a field error');
-        await pause(450);
-        check(availabilityChecks === 0, 'Invalid mobile must not reach the API');
-        enter(query('#newProfileMobile'), '6000000100');
-        click(button('Save Mobile Number'));
-        check(fixture.textContent.includes('Enter a different mobile number') && changes.length === 2, 'Unchanged mobile should not submit');
-        enter(query('#newProfileMobile'), '7000000100');
-        await waitFor(() => stale, 'First mobile check did not start');
-        enter(query('#newProfileMobile'), '8000000100');
-        await waitFor(() => fixture.textContent.includes('That mobile number is already registered'), 'Duplicate advice was missing');
-        stale(Response.json({ available: true }));
-        await pause();
-        check(button('Save Mobile Number').disabled, 'Late response must not enable saving a taken number');
-        enter(query('#newProfileMobile'), '9000000100');
-        await waitFor(() => fixture.textContent.includes('Mobile number is available'), 'Available mobile was not shown');
-        click(button('Save Mobile Number'));
-        check(changes.length === 2 && fixture.textContent.includes('Enter your current six-digit PIN'), 'Missing PIN must prevent PATCH');
-        const attempt = () => {
-            enter(query('#profileMobilePin'), '043826');
-            flushSync(() => {
-                const form = query<HTMLFormElement>('form');
-                form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-                form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-            });
-        };
-        attempt();
-        await waitFor(() => fixture.textContent.includes('Check your current PIN and try again'), 'Wrong-PIN feedback did not appear');
-        check(changes.length === 3 && localStorage.getItem(sessionKey) === before, 'Wrong PIN or duplicate submit affected session');
-        check(query<HTMLInputElement>('#profileMobilePin').value === '', 'PIN must clear after each attempt');
-        mobileResult = 409;
-        attempt();
-        await waitFor(() => fixture.textContent.includes('That mobile number is already registered'), 'Server uniqueness conflict did not surface');
-        mobileResult = 202;
-        attempt();
-        await waitFor(() => fixture.textContent.includes('Could not confirm the mobile change'), 'Incomplete profile update must report uncertainty');
-        check(auth.user?.mobile === '6000000100', 'Incomplete response must not replace the mobile number');
-        mobileResult = 200;
-        attempt();
-        await waitFor(() => fixture.textContent.includes('Mobile number updated'), 'Confirmed mobile update should succeed');
-        check(changes.length === 6 && changes[5].current_pin === '043826' && auth.user?.mobile === '9000000100', 'Confirmed response should refresh profile and auth state');
-        check(!fixture.querySelector('#profileMobilePin') && !JSON.stringify({ ...localStorage, ...sessionStorage }).includes('043826'), 'Mobile PIN must be cleared and never persisted');
+        await waitFor(() => fixture.querySelector('#input-registered-mobile-number'), 'Contact section did not open');
+        const mobile = query<HTMLInputElement>('#input-registered-mobile-number');
+        check(mobile.readOnly && mobile.disabled && mobile.value === saved.mobile, 'Registered mobile must be read-only');
+        check(!fixture.textContent.includes('Change Mobile Number') && !fixture.querySelector('#newProfileMobile'),
+            'Mobile editing controls should be absent');
+        check(changes.length === 2 && auth.user?.mobile === saved.mobile && localStorage.getItem(sessionKey) === before,
+            'Profile edits should preserve mobile and session');
         click(button('CONTINUE'));
         await waitFor(() => fixture.querySelector('#input-username'), 'Account section did not open');
         check(query<HTMLInputElement>('#input-username[readonly]').value === username, 'Username must remain read-only');
@@ -688,15 +838,11 @@ await run('Account Security validates PIN changes, rejects incomplete responses 
 
         click(button('Change PIN'));
         enter(query('#securityCurrentPin'), '043826');
-        enter(query('#securityNewPin'), '258000');
-        enter(query('#securityConfirmPin'), '258000');
-        click(query('dialog button[type="submit"]'));
-        check(bodies.length === 2 && fixture.textContent.includes('less predictable PIN'), 'Invalid new PIN must prevent submission');
-        enter(query('#securityNewPin'), '083926');
+        enter(query('#securityNewPin'), '123456');
         enter(query('#securityConfirmPin'), '091827');
         click(query('dialog button[type="submit"]'));
         check(bodies.length === 2 && fixture.textContent.includes('same six digits'), 'Confirmation mismatch must prevent submission');
-        enter(query('#securityConfirmPin'), '083926');
+        enter(query('#securityConfirmPin'), '123456');
         const changePin = () => {
             enter(query('#securityCurrentPin'), '043826');
             submit(query('form'));
@@ -719,8 +865,8 @@ await run('Account Security validates PIN changes, rejects incomplete responses 
         action = 'change';
         changePin();
         await waitFor(() => loginName === username, 'Confirmed PIN change should pass normalized username to login handoff');
-        check(localStorage.getItem(sessionKey) === null && bodies.at(-1)?.new_pin === '083926'
-            && bodies.at(-1)?.confirm_pin === '083926', 'Change PIN must clear session and use the exact string payload');
+        check(localStorage.getItem(sessionKey) === null && bodies.at(-1)?.new_pin === '123456'
+            && bodies.at(-1)?.confirm_pin === '123456', 'Change PIN must clear session and use the exact string payload');
         check(query<HTMLInputElement>('#securityCurrentPin').value === '' && query<HTMLInputElement>('#securityNewPin').value === ''
             && query<HTMLInputElement>('#securityConfirmPin').value === '', 'Change PIN must clear form secrets');
     } finally {
@@ -903,7 +1049,7 @@ await run('Launch 401 shows login and post-login timeout retries only the cookie
                 checks++;
                 if (checks === 1) return new Response(null, { status: 401 });
                 if (checks === 2) throw new DOMException('Timed out', 'TimeoutError');
-                return Response.json({ username, id: 'student-fixture' });
+                return Response.json({ username, full_name: 'Sample Student', id: 'student-fixture' });
             }
             if (path.endsWith('/auth/login')) {
                 logins++;
@@ -921,6 +1067,10 @@ await run('Launch 401 shows login and post-login timeout retries only the cookie
         check(!fixture.querySelector('#loginPin'), 'The PIN form should be cleared');
         click(button('Retry'));
         await waitFor(() => fixture.textContent.includes('Restored subject'), 'Validated session should open dashboard');
+        const profileLink = query('header button[aria-label^="Open profile"]');
+        check(profileLink.textContent.includes('Sample Student') && profileLink.textContent.includes('@' + username),
+            'Header should show the student name and username');
+        check(query('header').scrollWidth <= query('header').clientWidth, 'Profile should fit beside the mobile logo');
         check(logins === 1 && checks === 3, 'Retry must validate without resubmitting credentials');
     } finally {
         render(null);
@@ -1059,7 +1209,7 @@ await run('Offline actions stay blocked and restart retries only pending logout'
         useAppStore.setState({ selectedChapter: { id: 'private' }, chaptersCache: { private: [] } });
         Object.defineProperty(navigator, 'onLine', { configurable: true, value: false });
         window.dispatchEvent(new Event('offline'));
-        for (const path of ['/auth/login', '/auth/signup', '/auth/reset-pin']) {
+        for (const path of ['/auth/login', '/auth/signup', '/auth/verify-recovery', '/auth/reset-pin']) {
             check(await onlineFetch(API_BASE + path, { method: 'POST' }).then(() => false, () => true), 'Offline identity write accepted');
         }
         for (const path of ['/auth/profile', '/practice/topics/T/sessions', '/practice/sessions/S/answers/1', '/quiz-sessions/S/complete']) {
@@ -1082,6 +1232,42 @@ await run('Offline actions stay blocked and restart retries only pending logout'
         Reflect.deleteProperty(navigator, 'onLine');
         window.fetch = originalFetch;
         localStorage.removeItem(flag);
+    }
+});
+
+await run('Chapter filters use codes, preserve sequence and disappear for flat lists', async () => {
+    const originalFetch = window.fetch;
+    const { selectedSubject, chaptersCache } = useAppStore.getState();
+    const flat = { code: 'C0', title: 'Standalone', module_code: null, module_name: null };
+    let chapters: object[] = [flat];
+    try {
+        window.fetch = async input => String(input).endsWith('/chapters')
+            ? Response.json({ subject: { code: 'TEST', name: 'Sample' }, chapters })
+            : Response.json({}, { status: 401 });
+        useAppStore.setState({ selectedSubject: 'TEST', chaptersCache: {} });
+        const mount = () => render(<AuthProvider><ChapterView onNavigate={() => {}} /></AuthProvider>);
+        mount();
+        await waitFor(() => fixture.textContent.includes('Standalone'), 'Flat chapter missing');
+        check(!fixture.textContent.includes('All Modules') && !fixture.textContent.includes('General'), 'Synthetic module displayed');
+        chapters = [
+            { code: 'C1', title: 'First', module_code: 'Z', module_name: 'Shared' },
+            flat,
+            { code: 'C2', title: 'Second', module_code: 'A', module_name: 'Alpha' },
+            { code: 'C3', title: 'Third', module_code: 'B', module_name: 'Shared' },
+            { code: 'C4', title: 'Fourth', module_code: 'Z', module_name: 'Shared' },
+        ];
+        mount();
+        await waitFor(() => fixture.textContent.includes('Fourth'), 'Grouped chapters missing');
+        click(query('button[aria-expanded]'));
+        const labels = [...fixture.querySelectorAll('button')].map(b => b.textContent.trim());
+        check(labels.indexOf('Shared (Z)') < labels.indexOf('Alpha') && labels.includes('Shared (B)'), 'Module order or identity lost');
+        click(button('Shared (Z)'));
+        const titles = [...fixture.querySelectorAll('h4')].map(h => h.textContent.trim());
+        check(titles.join(',') === 'First,Fourth', 'Incorrect module filter: ' + titles);
+    } finally {
+        render(null);
+        window.fetch = originalFetch;
+        useAppStore.setState({ selectedSubject, chaptersCache });
     }
 });
 

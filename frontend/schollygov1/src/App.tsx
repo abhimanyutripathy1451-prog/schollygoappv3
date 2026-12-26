@@ -20,7 +20,7 @@ import { Button } from './components/ui/Button';
 
 const Dashboard = lazy(() => import('./views/dashboard/Dashboard'));
 const LoginView = lazy(() => import('./views/auth/LoginView'));
-const RecoveryModal = lazy(() => import('./components/ui/RecoveryModal').then(module => ({ default: module.RecoveryModal })));
+import { RecoveryCard } from './components/ui/RecoveryCard';
 const SecurityDialog = lazy(() => import('./views/dashboard/AccountSecurity').then(module => ({ default: module.SecurityDialog })));
 const SignupView = lazy(() => import('./views/auth/SignupView'));
 const ChapterView = lazy(() => import('./views/learning/ChapterView'));
@@ -31,6 +31,7 @@ const AnalyticsView = lazy(() => import('./views/dashboard/AnalyticsView'));
 const DesignSystemView = lazy(() => import('./views/internal/DesignSystemView'));
 import { Sidebar } from './components/layout/Sidebar';
 import { TopNavbar } from './components/layout/TopNavbar';
+import { BackgroundPattern } from './components/layout/AuthLayout';
 
 const routes = ['dashboard', 'profile', 'analytics', 'login', 'signup', 'recover-pin', 'chapterview', 'chapterdetail', 'quiz', 'design-system'] as const;
 type Route = typeof routes[number];
@@ -110,6 +111,7 @@ function AppRoutes() {
   useDeferUpdate(isTransitioning || pendingRecovery || currentRoute === 'signup'
     || currentRoute === 'recover-pin' || currentRoute === 'quiz');
   const [loginUsername, setLoginUsername] = useState('');
+  const [recoveryIdentifier, setRecoveryIdentifier] = useState('');
   const [loginNotice, setLoginNotice] = useState('');
   const [regeneratingFor, setRegeneratingFor] = useState('');
   const [, refreshSignupRecovery] = useState(0);
@@ -174,8 +176,9 @@ function AppRoutes() {
   const handleNavigation = (targetRoute: string, data?: any) => {
     if (targetRoute === 'recover-pin') {
       const username = typeof data === 'string' ? data : user?.username || '';
-      setLoginUsername(normalizeUsername(username));
+      setRecoveryIdentifier(normalizeUsername(username));
       setLoginNotice('');
+      if (!window.history.state?.pinRecovery) window.history.pushState({ pinRecovery: true }, '');
       setCurrentRoute('recover-pin');
       setIsMobileMenuOpen(false);
       return;
@@ -291,18 +294,22 @@ function AppRoutes() {
             notice={loginNotice}
             onLoginSuccess={openDashboard}
             onNavigate={handleNavigation}
+            recoveryCard={currentRoute === 'recover-pin' && (
+              <RecoveryCard
+                apiBase={API_BASE}
+                initialUsername={recoveryIdentifier}
+                onClose={() => {
+                  setCurrentRoute(user ? 'profile' : 'login');
+                  if (window.history.state?.pinRecovery) window.history.back();
+                }}
+                onReturnToLogin={async (username, confirmed = true) => {
+                  if (confirmed) setPendingSignupRecovery(await signupRecoveryKey(username), false);
+                  returnToLogin(username, confirmed ? 'PIN reset. Sign in with your new PIN.' : '');
+                  if (window.history.state?.pinRecovery) window.history.back();
+                }}
+              />
+            )}
           />
-          {currentRoute === 'recover-pin' && (
-            <RecoveryModal
-              apiBase={API_BASE}
-              initialUsername={loginUsername}
-              onClose={() => setCurrentRoute(user ? 'profile' : 'login')}
-              onReturnToLogin={async (username, confirmed = true) => {
-                if (confirmed) setPendingSignupRecovery(await signupRecoveryKey(username), false);
-                returnToLogin(username, confirmed ? 'PIN reset. Sign in with your new PIN.' : '');
-              }}
-            />
-          )}
         </Suspense>
         {isTransitioning && <StudyPageLoader overlay />}
       </>
@@ -447,14 +454,6 @@ function AppRoutes() {
     { id: 'profile', label: 'Profile', icon: UserIcon },
   ];
 
-  // Derive player stats for the TopNavbar
-  const playerStats = {
-    id: user?.username || user?.fullName || 'Player One',
-    avatar: user?.avatar_url || '',
-    streak: user?.current_streak ?? user?.streak ?? 0,
-    xp: user?.total_xp ?? user?.xp ?? user?.score ?? 0,
-  };
-
   return (
     <div className="flex h-screen w-full overflow-hidden overflow-x-hidden bg-bg-app text-text-primary font-sans selection:bg-brand-primary/30 selection:text-white relative">
       <PWAInstallBanner />
@@ -473,16 +472,20 @@ function AppRoutes() {
       {/* Main Content Area */}
       <main ref={mainRef} className="flex-1 overflow-y-auto relative bg-transparent pb-24 md:pb-8">
         
-        {/* Decorative Background Glows */}
+        {/* Decorative Background Glows & Pattern */}
+        <BackgroundPattern />
         <div className="fixed top-[-10%] left-[20%] w-[40%] h-[40%] bg-blue-500/10 rounded-full blur-[100px] pointer-events-none z-0"></div>
         <div className="fixed bottom-[-10%] right-[-10%] w-[50%] h-[50%] bg-brand-primary/5 rounded-full blur-[100px] pointer-events-none z-0"></div>
 
         {/* Header Section */}
         <TopNavbar 
-          player={playerStats} 
-          onLogout={handleLogout}
+          currentRoute={currentRoute}
+          fullName={user?.fullName}
+          username={user?.username}
+          avatar={user?.avatar_url}
           onNavigate={handleNavigation}
           onToggleMenu={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
+          onLogout={handleLogout}
         />
 
         <div className="relative z-10 h-full w-full">

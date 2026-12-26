@@ -1,17 +1,22 @@
 import { API_BASE } from '../../config/api';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
-    ArrowLeft, Bell, Medal, Lock, ChevronRight, RotateCcw, Info, Loader2, AlertOctagon,
+    ArrowLeft, Bell, Medal, RotateCcw, Info, Loader2, AlertOctagon,
     Award, Shield, Swords, Star, LockOpen, Sparkles, FolderOpen, Map as MapIcon,
     Calculator, FlaskConical, Globe, Book, BookOpen, ChevronDown, Stars
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useAppStore } from '../../stores/appStore';
 import { useAuthStore } from '../../stores/auth';
+import { LearningCard, NO_QUESTIONS } from '../../components/ui/LearningCard';
+import { StatStrip } from '../../components/ui/StatStrip';
+import { BackButton } from '../../components/ui/BackButton';
+import { KpiTile } from '../../components/ui/KpiTile';
+import { formatProficiency } from '../../utils/proficiency';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Badge } from '../../components/ui/Badge';
-import { AccuracySummary } from '../../utils/accuracy';
+import { AccuracySummary, recentAccuracyLabel, lifetimeAccuracyLabel } from '../../utils/accuracy';
 
 const recentAccuracyPercentage = (accuracy?: AccuracySummary | null) => {
     const recent = accuracy?.recent;
@@ -21,7 +26,9 @@ const recentAccuracyPercentage = (accuracy?: AccuracySummary | null) => {
 
 interface Chapter {
     id: string | number;
-    module: string;
+    question_count?: number;
+    module_code: string | null;
+    module_name: string | null;
     module_translations?: any;
     title: string;
     title_translations?: any;
@@ -87,7 +94,7 @@ export default function ChapterView({
 }: ChapterViewProps) {
     const { chaptersCache, setChaptersCache, selectedSubject } = useAppStore();
     const [activeSubjectId, setActiveSubjectId] = useState<string | number | null>(null);
-    const [activeModule, setActiveModule] = useState<string | 'all'>('all');
+    const [activeModule, setActiveModule] = useState<string | null>(null);
     const [isModuleDropdownOpen, setIsModuleDropdownOpen] = useState(false);
     const dropdownRef = useRef<HTMLDivElement>(null);
 
@@ -124,15 +131,18 @@ export default function ChapterView({
             return;
         }
 
-        const hasCache = !!chaptersRecord[subjectCode];
-        
-        if (!hasCache) {
-            setIsLoading(true);
-        }
+        setIsLoading(true);
+        setFetchError(null);
         loadingSubjects.current.add(subjectCode);
 
         try {
             const chRes = await authenticatedFetch(`${apiBase}/subjects/${encodeURIComponent(String(subjectCode))}/chapters`);
+            if (chRes.status === 404) {
+                setChaptersCache(String(subjectCode), []);
+                setSubjects([]);
+                setFetchError('This subject is no longer available.');
+                return;
+            }
             if (!chRes.ok) throw new Error('Failed to load chapters');
             const chaptersData = await chRes.json();
             if (!chaptersData?.subject || !Array.isArray(chaptersData.chapters)) throw new Error('Unexpected chapters response');
@@ -158,7 +168,9 @@ export default function ChapterView({
                 const titleTrans = parseSafe(ch.title_translations);
                 return {
                     id: ch.code,
-                    module: ch.module_name || modTrans.en || 'General',
+                    question_count: ch.chapter_quiz?.question_count,
+                    module_code: ch.module_code ?? null,
+                    module_name: ch.module_name ?? null,
                     module_translations: modTrans,
                     title: ch.title || titleTrans.en || 'Chapter',
                     title_translations: titleTrans,
@@ -187,7 +199,7 @@ export default function ChapterView({
 
     useEffect(() => {
         if (activeSubjectId !== null) {
-            setActiveModule('all');
+            setActiveModule(null);
             loadChapters(activeSubjectId);
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -209,19 +221,29 @@ export default function ChapterView({
     }, [chaptersRecord, activeSubjectId]);
 
     const availableModules = useMemo(() => {
-        const modulesMap = new Map<string, string>(); // module -> moduleHi mapping
-        flatChapters.forEach(ch => {
-            if (ch.module) {
-                const secondaryText = secondaryLangCode && ch.module_translations ? (ch.module_translations[secondaryLangCode] || ch.module_translations.hi) : '';
-                modulesMap.set(ch.module, secondaryText || '');
-            }
-        });
-        return Array.from(modulesMap.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+        // Map insertion order follows the first chapter in each module.
+        const modules = new Map<string, { name: string; translation: string }>();
+        const names = new Set<string>();
+        const duplicates = new Set<string>();
+        for (const ch of flatChapters) {
+            if (!ch.module_code || !ch.module_name || modules.has(ch.module_code)) continue;
+            if (names.has(ch.module_name)) duplicates.add(ch.module_name);
+            names.add(ch.module_name);
+            modules.set(ch.module_code, {
+                name: ch.module_name,
+                translation: secondaryLangCode
+                    ? ch.module_translations?.[secondaryLangCode] || ch.module_translations?.hi || ''
+                    : '',
+            });
+        }
+        return Array.from(modules, ([code, { name, translation }]) => ({
+            code, translation, label: duplicates.has(name) ? name + ' (' + code + ')' : name,
+        }));
     }, [flatChapters, secondaryLangCode]);
 
     const filteredChapters = useMemo(() => {
-        if (activeModule === 'all') return flatChapters;
-        return flatChapters.filter(ch => ch.module === activeModule);
+        if (activeModule === null) return flatChapters;
+        return flatChapters.filter(ch => ch.module_code === activeModule);
     }, [flatChapters, activeModule]);
 
     return (
@@ -245,35 +267,33 @@ export default function ChapterView({
                 </div>
             </header>
 
-            <div className="p-4 md:p-8 max-w-5xl mx-auto w-full flex-1">
-                <button
-                    type="button"
-                    onClick={() => onNavigate('dashboard')}
-                    className="hidden md:inline-flex items-center gap-2 mb-6 px-4 py-2.5 rounded-xl border border-border-subtle bg-bg-surface text-text-secondary font-bold hover:text-white hover:border-brand-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary transition-colors"
-                >
-                    <ArrowLeft className="w-5 h-5" aria-hidden="true" />
-                    <span>Back to Dashboard</span>
-                </button>
+            <div className="p-4 pb-28 md:p-6 md:pl-20 max-w-7xl mx-auto w-full flex-1">
+                <BackButton label="Back to Dashboard" onClick={() => onNavigate('dashboard')} />
 
                 {/* Subject Hero Section */}
                 {currentSubjectDetails && (
-                    <Card variant="gamified" className="mb-6 p-4 sm:p-6 md:p-8 flex flex-col relative overflow-hidden group">
+                    <Card variant="gamified" className="mb-6 p-4 sm:p-6 md:p-8 flex flex-col relative overflow-hidden">
                         <div className="relative z-10 w-full flex flex-col gap-5 md:gap-8">
                             <div className="flex items-center gap-3 sm:gap-5 w-full">
-                                <div className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 shrink-0 rounded-[1rem] md:rounded-[1.25rem] bg-brand-primary/5 flex items-center justify-center border border-brand-primary/20 shadow-[inset_0_0_20px_rgba(0,0,0,0.5)] relative overflow-hidden transition-colors">
-                                    <div className="absolute inset-0 bg-gradient-to-br from-brand-primary/10 to-transparent opacity-50"></div>
-                                    <div className="text-brand-primary relative z-10">
-                                        {renderIcon(currentSubjectDetails.icon, "w-6 h-6 sm:w-8 sm:h-8 md:w-10 md:h-10")}
+                                <div className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 shrink-0 rounded-[1rem] md:rounded-[1.25rem] bg-brand-primary/15 flex items-center justify-center border-2 border-brand-primary/40 shadow-[0_0_20px_rgba(250,204,21,0.12)] relative overflow-hidden transition-colors">
+                                    <div className="absolute inset-0 bg-gradient-to-br from-brand-primary/20 to-transparent opacity-60"></div>
+                                    <div className="text-brand-primary relative z-10 flex items-center justify-center">
+                                        {renderIcon(currentSubjectDetails.icon, "w-6 h-6 sm:w-8 sm:h-8 md:w-10 md:h-10 text-2xl sm:text-3xl md:text-4xl leading-none")}
                                     </div>
                                 </div>
                                 <div className="min-w-0 flex-1">
-                                    {user?.curriculum_code && (
-                                        <div className="flex items-center gap-2 mb-1 sm:mb-2">
+                                    <div className="flex flex-wrap items-center gap-2 mb-1 sm:mb-2">
+                                        {user?.curriculum_code && (
                                             <Badge variant="outline" className="text-[10px] uppercase tracking-widest shadow-inner border-yellow-600/30">
                                                 {user.curriculum_code.split('_').join(' - ')}
                                             </Badge>
-                                        </div>
-                                    )}
+                                        )}
+                                        <Badge variant="active" className="!text-[10px] uppercase tracking-widest">
+                                            Proficiency: {currentSubjectDetails?.learning_analytics?.proficiency
+                                                ? currentSubjectDetails.learning_analytics.proficiency.replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase())
+                                                : 'New'}
+                                        </Badge>
+                                    </div>
                                     <h2 className="text-xl sm:text-2xl md:text-3xl font-black text-transparent bg-clip-text bg-gradient-to-r from-brand-primary to-orange-300 tracking-tight leading-tight truncate whitespace-normal drop-shadow-sm">{currentSubjectDetails.name}</h2>
                                     {currentSubjectDetails.curriculum_medium?.toLowerCase() !== 'english' && (
                                         <span className="block text-text-secondary text-sm sm:text-base font-bold mt-1">
@@ -288,10 +308,14 @@ export default function ChapterView({
                                     <div className="text-[10px] sm:text-xs font-semibold tracking-wider text-text-secondary uppercase">Total Chapters</div>
                                 </div>
                                 <div className="bg-black/20 backdrop-blur-sm border border-white/5 rounded-xl px-2 py-3 md:px-5 md:py-4 flex-1 min-w-0 text-center relative overflow-hidden group/accuracy">
-                                    <div className="text-brand-primary font-black text-lg sm:text-xl leading-none mb-1.5 relative z-10">{recentAccuracyPercentage(currentSubjectDetails?.accuracy)}</div>
+                                    <div className="text-brand-primary font-black text-lg sm:text-xl md:text-2xl leading-none mb-1.5 relative z-10">{recentAccuracyPercentage(currentSubjectDetails?.accuracy)}</div>
                                     <div className="text-[10px] sm:text-xs font-semibold tracking-wider text-text-secondary uppercase relative z-10">Recent Accuracy</div>
                                 </div>
-                                <div className="col-span-2 md:col-span-1 bg-black/20 backdrop-blur-sm border border-white/5 rounded-xl px-2 py-3 md:px-5 md:py-4 flex-1 min-w-0 text-center">
+                                <div className="bg-black/20 backdrop-blur-sm border border-white/5 rounded-xl px-2 py-3 md:px-5 md:py-4 flex-1 min-w-0 text-center">
+                                    <div className="text-white font-black text-lg sm:text-xl md:text-2xl leading-none mb-1.5">{lifetimeAccuracyLabel(currentSubjectDetails?.accuracy)}</div>
+                                    <div className="text-[10px] sm:text-xs font-semibold tracking-wider text-text-secondary uppercase">Lifetime Accuracy</div>
+                                </div>
+                                <div className="bg-black/20 backdrop-blur-sm border border-white/5 rounded-xl px-2 py-3 md:px-5 md:py-4 flex-1 min-w-0 text-center">
                                     <div className="text-white font-black text-xl sm:text-2xl md:text-3xl leading-none mb-1.5">{user?.xp || 0}</div>
                                     <div className="text-[10px] sm:text-xs font-semibold tracking-wider text-text-secondary uppercase">Total XP Earned</div>
                                 </div>
@@ -317,15 +341,16 @@ export default function ChapterView({
                         {availableModules.length > 0 && (
                             <div className="mb-10 relative z-[100] isolate mt-2" ref={dropdownRef}>
                                 <button
+                                    aria-expanded={isModuleDropdownOpen}
                                     onClick={() => setIsModuleDropdownOpen(!isModuleDropdownOpen)}
                                     className="w-full md:w-[320px] min-h-[44px] flex justify-between items-center bg-bg-surface border-2 border-border-subtle/50 text-white px-5 py-3 md:py-2 rounded-xl hover:border-brand-primary/50 hover:bg-bg-surface transition-all focus:outline-none shadow-inner"
                                 >
                                     <div className="flex flex-col items-start leading-tight pr-4 text-left overflow-hidden">
                                         <span className="font-bold text-xs text-text-secondary uppercase tracking-widest">
-                                            {activeModule === 'all' ? 'All Modules' : 'Selected Module'}
+                                            {activeModule === null ? 'All Modules' : 'Selected Module'}
                                         </span>
                                         <span className="text-sm font-black truncate w-full mt-1 text-brand-primary">
-                                            {activeModule === 'all' ? 'Showing Entire Curriculum' : activeModule}
+                                            {activeModule === null ? 'Showing Entire Curriculum' : availableModules.find(m => m.code === activeModule)?.label}
                                         </span>
                                     </div>
                                     <div className={`w-8 h-8 rounded-full bg-bg-surface-elevated flex items-center justify-center transition-transform duration-300 ${isModuleDropdownOpen ? 'rotate-180 bg-brand-primary/20' : ''}`}>
@@ -345,18 +370,18 @@ export default function ChapterView({
                                             <div className="max-h-80 overflow-y-auto overscroll-contain scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-transparent py-2">
                                                 <button
                                                     onClick={() => {
-                                                        setActiveModule('all');
+                                                        setActiveModule(null);
                                                         setIsModuleDropdownOpen(false);
                                                     }}
-                                                    className={`w-full text-left px-5 py-3 transition-colors ${activeModule === 'all'
+                                                    className={`w-full text-left px-5 py-3 transition-colors ${activeModule === null
                                                             ? 'bg-brand-primary/10 border-l-4 border-brand-primary'
                                                             : 'hover:bg-bg-surface-elevated/50 border-l-4 border-transparent'
                                                         }`}
                                                 >
-                                                    <span className={`font-black text-sm block ${activeModule === 'all' ? 'text-brand-primary' : 'text-text-primary'}`}>All Modules</span>
+                                                    <span className={`font-black text-sm block ${activeModule === null ? 'text-brand-primary' : 'text-text-primary'}`}>All Modules</span>
                                                     <span className="text-[10px] text-text-secondary font-bold uppercase tracking-widest block mt-0.5">Show all chapters</span>
                                                 </button>
-                                                {availableModules.map(([mod, modHi]) => (
+                                                {availableModules.map(({ code: mod, label, translation: modHi }) => (
                                                     <button
                                                         key={mod}
                                                         onClick={() => {
@@ -368,7 +393,7 @@ export default function ChapterView({
                                                                 : 'hover:bg-gray-800/50 border-l-4 border-transparent'
                                                             }`}
                                                     >
-                                                        <span className={`font-bold text-sm block leading-snug group-hover:text-white transition-colors ${activeModule === mod ? 'text-brand-primary' : 'text-gray-300'}`}>{mod}</span>
+                                                        <span className={`font-bold text-sm block leading-snug group-hover:text-white transition-colors ${activeModule === mod ? 'text-brand-primary' : 'text-gray-300'}`}>{label}</span>
                                                         {modHi && <span className={`text-[11px] font-medium block mt-0.5 ${activeModule === mod ? 'text-brand-primary/70' : 'text-gray-500'}`}>{modHi}</span>}
                                                     </button>
                                                 ))}
@@ -380,25 +405,19 @@ export default function ChapterView({
                         )}
 
                         {/* Chapters Level */}
-                        <Card variant="default" className="mb-10 p-6 md:p-8 flex flex-col relative overflow-hidden group">
+                        <Card variant="default" className="mb-10 p-6 md:p-8 flex flex-col relative overflow-hidden">
                             <div className="mb-6">
                                 <h3 className="text-2xl font-black text-white tracking-tight flex items-center gap-2 mb-1"><MapIcon className="w-6 h-6 text-brand-primary" /> Curriculum Chapters</h3>
                                 <p className="text-sm text-text-secondary font-bold">Select a chapter to view its concepts and begin practicing.</p>
                             </div>
                             {filteredChapters.length > 0 ? (
                                 <div className="space-y-4 relative z-10">
-                                    {filteredChapters.map((chapter, cIndex) => (
-                                        <Card
-                                            variant="interactive"
+                                    {filteredChapters.map((chapter) => (
+                                        <LearningCard
                                             key={chapter.id}
-                                            onClick={() => {
-                                                if (onViewChapter) {
-                                                    onViewChapter({ ...chapter, curriculum_medium: currentSubjectDetails?.curriculum_medium });
-                                                }
-                                            }}
-                                            className="w-full flex flex-col gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2 focus-visible:ring-offset-bg-app"
-                                        >
-                                            <div className="flex flex-row items-start justify-between w-full gap-2">
+                                            lockedReason={chapter.question_count === 0 ? NO_QUESTIONS : undefined}
+                                            onOpen={() => onViewChapter?.({ ...chapter, curriculum_medium: currentSubjectDetails?.curriculum_medium })}
+                                            heading={
                                                 <div className="flex-1 min-w-0 pr-2 sm:pr-4">
                                                     <div className="flex items-start sm:items-center gap-2 sm:gap-3 mb-1">
                                                         <div className={`shrink-0 w-6 h-6 sm:w-8 sm:h-8 mt-0.5 sm:mt-0 rounded-md sm:rounded-lg font-black flex items-center justify-center text-xs sm:text-sm border shadow-inner ${chapter.confirmed_proficiency === 'proficient' || chapter.confirmed_proficiency === 'advanced'
@@ -407,7 +426,7 @@ export default function ChapterView({
                                                             }`}>
                                                             {flatChapters.findIndex(c => c.id === chapter.id) + 1}
                                                         </div>
-                                                        <h4 className="font-black text-base sm:text-lg text-white group-hover:text-brand-primary transition-colors leading-tight break-words">
+                                                        <h4 className="font-black text-base sm:text-lg text-white group-hover/learning:text-brand-primary transition-colors leading-tight break-words">
                                                             {chapter.title}
                                                         </h4>
                                                         {(chapter.confirmed_proficiency === 'proficient' || chapter.confirmed_proficiency === 'advanced') && <Medal className="w-4 h-4 sm:w-5 sm:h-5 text-semantic-success fill-semantic-success shrink-0 mt-0.5 sm:mt-0" />}
@@ -423,30 +442,14 @@ export default function ChapterView({
                                                         </p>
                                                     )}
                                                 </div>
-                                                <div className="shrink-0 w-8 h-8 sm:w-10 sm:h-10 bg-bg-surface border-2 border-brand-primary text-brand-primary rounded-lg sm:rounded-xl group-hover:bg-brand-primary group-hover:text-black transition-colors flex items-center justify-center mt-0.5 sm:mt-0">
-                                                    <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5 ml-0.5" />
-                                                </div>
-                                            </div>
-                                            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-2 pt-3 border-t border-white/5">
-                                                {(() => {
-                                                    const proficiency = chapter.confirmed_proficiency;
-                                                    const variant = proficiency === 'proficient' || proficiency === 'advanced' ? 'active' : 'default';
-                                                    const label = proficiency
-                                                        ? proficiency.replaceAll('_', ' ').replace(/\b\w/g, letter => letter.toUpperCase())
-                                                        : 'Not evaluated';
-                                                    return (
-                                                        <Badge variant={variant} className="!text-[10px]">
-                                                            {label}
-                                                        </Badge>
-                                                    );
-                                                })()}
-                                                <div className="flex items-center gap-3 text-xs font-semibold text-text-secondary uppercase tracking-wider ml-auto">
-                                                    <span>Recent accuracy: <span className="text-brand-primary">{recentAccuracyPercentage(chapter.accuracy_summary)}</span></span>
-                                                    <span>•</span>
-                                                    <span>Plays: {chapter.completed_topic_practices ?? 0}</span>
-                                                </div>
-                                            </div>
-                                        </Card>
+                                            }
+                                        >
+                                            <StatStrip
+                                                accuracy={chapter.accuracy_summary}
+                                                practices={chapter.completed_topic_practices ?? 0}
+                                                proficiency={chapter.confirmed_proficiency}
+                                            />
+                                        </LearningCard>
                                     ))}
                                 </div>
                             ) : (

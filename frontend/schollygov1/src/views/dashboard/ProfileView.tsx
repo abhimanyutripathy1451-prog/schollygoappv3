@@ -1,4 +1,3 @@
-import { onlineFetch } from '../../config/api';
 import React, { useState, useEffect, useRef } from 'react';
 import { User, Phone, GraduationCap, Edit2, Shield, Trophy, Zap, ShieldCheck, Check, ArrowRight, ArrowLeft, Stars, Copy } from 'lucide-react';
 import { getRankTitle } from '../../utils/gamification';
@@ -7,11 +6,9 @@ import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
-import { PinInput } from '../../components/ui/PinInput';
 import { Badge } from '../../components/ui/Badge';
 import { AvatarContainer } from '../../components/ui/AvatarContainer';
 import { MidnightSkeleton } from '../../components/ui/MidnightSkeleton';
-import { isMobileNumber } from '../../utils/authForms';
 import { AccountSecurity } from './AccountSecurity';
 import { useDeferUpdate } from '../../components/ui/PwaUpdates';
 
@@ -35,17 +32,8 @@ export default function ProfileView({ apiBase, onNavigate, isSigningOut, onSignO
     const [emailError, setEmailError] = useState('');
     const [errorMsg, setErrorMsg] = useState('');
     const [successMsg, setSuccessMsg] = useState('');
-    const [isEditingMobile, setIsEditingMobile] = useState(false);
-    const [isSavingMobile, setIsSavingMobile] = useState(false);
-    useDeferUpdate(isEditing || isEditingMobile || isSaving || isSavingMobile);
-    const [newMobile, setNewMobile] = useState('');
-    const [currentPin, setCurrentPin] = useState('');
-    const [mobileError, setMobileError] = useState('');
-    const [mobileSaved, setMobileSaved] = useState(false);
-    const [mobileAvailability, setMobileAvailability] = useState<{ value: string; status: 'available' | 'taken' | 'unavailable' | 'limited' } | null>(null);
-    const availability = mobileAvailability?.value === newMobile ? mobileAvailability.status : null;
-    const checkingMobile = isEditingMobile && isMobileNumber(newMobile) && newMobile !== profile?.mobile && !availability;
-    
+    useDeferUpdate(isEditing || isSaving);
+
     // Focus Management Ref
     const fullNameInputRef = useRef<HTMLInputElement>(null);
 
@@ -113,30 +101,6 @@ export default function ProfileView({ apiBase, onNavigate, isSigningOut, onSignO
         void fetchProfile();
         return () => controller.abort();
     }, [authUser?.id, apiBase, authenticatedFetch]);
-
-    useEffect(() => {
-        if (!isEditingMobile || !isMobileNumber(newMobile) || newMobile === profile?.mobile) return;
-        const controller = new AbortController();
-        const timer = window.setTimeout(async () => {
-            try {
-                const response = await onlineFetch(`${apiBase}/auth/check-mobile?mobile=${encodeURIComponent(newMobile)}`, {
-                    cache: 'no-store',
-                    signal: controller.signal
-                });
-                const data = response.ok ? await response.json() : null;
-                if (controller.signal.aborted) return;
-                const status = response.status === 429 ? 'limited'
-                    : data?.available === true ? 'available' : data?.available === false ? 'taken' : 'unavailable';
-                setMobileAvailability({ value: newMobile, status });
-            } catch {
-                if (!controller.signal.aborted) setMobileAvailability({ value: newMobile, status: 'unavailable' });
-            }
-        }, 400);
-        return () => {
-            controller.abort();
-            window.clearTimeout(timer);
-        };
-    }, [apiBase, isEditingMobile, newMobile, profile?.mobile]);
 
     const handleEditToggle = () => {
         setEmailError('');
@@ -234,74 +198,6 @@ export default function ProfileView({ apiBase, onNavigate, isSigningOut, onSignO
         }
     };
 
-    const closeMobileEditor = () => {
-        setIsEditingMobile(false);
-        setNewMobile('');
-        setMobileAvailability(null);
-        setCurrentPin('');
-        setMobileError('');
-    };
-
-    const saveMobile = async (event: React.FormEvent<HTMLFormElement>) => {
-        event.preventDefault();
-        if (savePending.current || !authUser || profile?.id !== authUser.id) return;
-        if (!isMobileNumber(newMobile)) {
-            setMobileError('Enter 10 digits starting with 6, 7, 8, or 9.');
-            return;
-        }
-        if (newMobile === profile.mobile) {
-            setMobileError('Enter a different mobile number.');
-            return;
-        }
-        if (checkingMobile) {
-            setMobileError('Wait for the mobile availability check to finish.');
-            return;
-        }
-        if (availability === 'taken') {
-            setMobileError('That mobile number is already registered.');
-            return;
-        }
-        if (!/^[0-9]{6}$/.test(currentPin)) {
-            setMobileError('Enter your current six-digit PIN.');
-            return;
-        }
-
-        savePending.current = true;
-        setIsSavingMobile(true);
-        setMobileError('');
-        try {
-            const response = await authenticatedFetch(`${apiBase}/auth/profile`, {
-                method: 'PATCH',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ mobile: newMobile, current_pin: currentPin })
-            }, true);
-            if (!response.ok) {
-                setMobileError(response.status === 409 ? 'That mobile number is already registered.'
-                    : response.status === 401 ? 'Check your current PIN and try again.'
-                    : response.status === 403 ? 'You do not have permission to change this mobile number.'
-                    : response.status === 422 ? 'Check the mobile number and current PIN.'
-                    : response.status === 429 ? 'Too many attempts. Wait before trying again.'
-                    : 'Could not confirm the mobile change. Reload your profile before retrying.');
-                return;
-            }
-            const result = await response.json().catch(() => null);
-            if (result?.user?.id !== authUser.id || result.user.mobile !== newMobile) {
-                setMobileError('Could not confirm the mobile change. Reload your profile before retrying.');
-                return;
-            }
-            setProfile(result.user);
-            updateUser({ mobile: result.user.mobile });
-            setMobileSaved(true);
-            closeMobileEditor();
-        } catch {
-            setMobileError('Could not confirm the mobile change. Check your connection and reload your profile before retrying.');
-        } finally {
-            savePending.current = false;
-            setCurrentPin('');
-            setIsSavingMobile(false);
-        }
-    };
-
     if (isLoading) {
         return (
             <div className="flex h-screen items-center justify-center bg-bg-app p-8">
@@ -337,7 +233,7 @@ export default function ProfileView({ apiBase, onNavigate, isSigningOut, onSignO
                 </div>
             </header>
 
-            <div className="p-4 pb-20 md:p-8 max-w-3xl mx-auto w-full flex-1 space-y-8 relative">
+            <div className="p-4 pb-28 md:p-6 md:pl-20 max-w-7xl mx-auto w-full flex-1 space-y-6 relative">
             
             {/* Global Notifications */}
             <AnimatePresence>
@@ -541,44 +437,8 @@ export default function ProfileView({ apiBase, onNavigate, isSigningOut, onSignO
                                     disabled={true}
                                     readOnly
                                     placeholder="Mobile number"
-                                    helperText="Your registered contact number."
+                                    helperText="Your mobile number is fixed at registration and cannot be changed."
                                 />
-                                {mobileSaved && <p role="status" className="text-sm text-semantic-success">Mobile number updated.</p>}
-                                {isEditingMobile ? (
-                                    <form onSubmit={saveMobile} className="space-y-4" noValidate>
-                                        <Input id="newProfileMobile" label="New mobile number" type="tel" inputMode="numeric"
-                                            autoComplete="tel-national" required disabled={isSavingMobile}
-                                            helperText="Enter 10 digits without +91." value={newMobile}
-                                            errorText={availability === 'taken' ? 'That mobile number is already registered.'
-                                                : newMobile && !isMobileNumber(newMobile) ? 'Enter 10 digits starting with 6, 7, 8, or 9.' : undefined}
-                                            onChange={event => {
-                                                setNewMobile(event.target.value);
-                                                setMobileAvailability(null);
-                                                setMobileError('');
-                                            }} />
-                                        <div role="status" className="text-sm text-text-secondary">
-                                            {checkingMobile ? 'Checking mobile availability…'
-                                                : availability === 'available' ? 'Mobile number is available.'
-                                                : availability === 'limited' ? 'The availability check is rate-limited. The server will check when you save.'
-                                                : availability === 'unavailable' ? 'Availability could not be checked. The server will check when you save.' : ''}
-                                        </div>
-                                        <PinInput id="profileMobilePin" label="Current PIN" required disabled={isSavingMobile}
-                                            value={currentPin} onChange={value => {
-                                                setCurrentPin(value);
-                                                setMobileError('');
-                                            }} />
-                                        {mobileError && <p role="alert" className="text-sm text-semantic-error">{mobileError}</p>}
-                                        <div className="flex flex-wrap gap-2">
-                                            <Button type="submit" isLoading={isSavingMobile} disabled={checkingMobile || availability === 'taken'}>Save Mobile Number</Button>
-                                            <Button type="button" variant="secondary" disabled={isSavingMobile} onClick={closeMobileEditor}>Cancel</Button>
-                                        </div>
-                                    </form>
-                                ) : (
-                                    <Button type="button" variant="secondary" disabled={isEditing} onClick={() => {
-                                        setMobileSaved(false);
-                                        setIsEditingMobile(true);
-                                    }}>Change Mobile Number</Button>
-                                )}
                             </motion.div>
                         )}
 
@@ -605,8 +465,7 @@ export default function ProfileView({ apiBase, onNavigate, isSigningOut, onSignO
                     {currentStep > 1 && (
                         <button
                             type="button"
-                            disabled={isSavingMobile}
-                            onClick={() => { closeMobileEditor(); setCurrentStep(prev => prev - 1); }}
+                            onClick={() => setCurrentStep(prev => prev - 1)}
                             className="flex items-center gap-2 text-text-secondary hover:text-text-primary transition-colors cursor-pointer font-bold text-sm rounded-md px-2 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/60 focus-visible:ring-offset-1 focus-visible:ring-offset-bg-surface"
                         >
                             <ArrowLeft className="w-4 h-4" />
@@ -618,8 +477,7 @@ export default function ProfileView({ apiBase, onNavigate, isSigningOut, onSignO
                         <Button
                             variant="primary"
                             size="sm"
-                            disabled={isSavingMobile}
-                            onClick={() => { closeMobileEditor(); setCurrentStep(prev => prev + 1); }}
+                            onClick={() => setCurrentStep(prev => prev + 1)}
                             className={currentStep === 1 ? 'w-full' : 'ml-auto'}
                         >
                             CONTINUE <ArrowRight className="w-4 h-4 ml-2" />
@@ -634,7 +492,6 @@ export default function ProfileView({ apiBase, onNavigate, isSigningOut, onSignO
                     <Button 
                         variant="primary"
                         onClick={handleEditToggle}
-                        disabled={isEditingMobile}
                     >
                         <Edit2 className="w-4 h-4 mr-2" /> Edit Profile
                     </Button>

@@ -6,17 +6,19 @@ import { SubjectCard, User } from '../../types';
 import {
     Zap, Flame, BookOpen, ScrollText,
     Calculator, FlaskConical, Clock, AlertTriangle, Check, Calendar, Target,
-    Shield, Trophy, Hexagon, Star, ChevronRight, Swords
+    Shield, Trophy, Hexagon, Star, Swords, ChevronLeft, ChevronRight, Sparkles
 } from 'lucide-react';
 import { getRankTitle } from '../../utils/gamification';
 import { DynamicNoticeBoard } from '../../components/ui/DynamicNoticeBoard';
+import { LearningCard, NO_QUESTIONS } from '../../components/ui/LearningCard';
+import { StatStrip } from '../../components/ui/StatStrip';
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { AvatarContainer } from '../../components/ui/AvatarContainer';
 import { MidnightSkeleton } from '../../components/ui/MidnightSkeleton';
 import { useReducedMotion, motion } from 'motion/react';
-import { recentAccuracyLabel } from '../../utils/accuracy';
+import { recentAccuracyLabel, lifetimeAccuracyLabel } from '../../utils/accuracy';
 
 interface DashboardProps {
     apiBase?: string;
@@ -87,6 +89,7 @@ export default function Dashboard({ apiBase = API_BASE, onNavigate }: DashboardP
                 }
                 return {
                     id: s.code,
+                    has_questions: s.has_questions,
                     name: s.name || translations.en || 'Subject',
                     name_translations: translations,
                     icon: s.icon_class,
@@ -96,6 +99,7 @@ export default function Dashboard({ apiBase = API_BASE, onNavigate }: DashboardP
                     total_xp: s.total_xp == null ? undefined : Number(s.total_xp),
                     curriculum_medium: s.curriculum_medium,
                     accuracy: s.accuracy,
+                    learning_analytics: s.learning_analytics,
                 };
             }));
         } catch (err: any) {
@@ -167,6 +171,11 @@ export default function Dashboard({ apiBase = API_BASE, onNavigate }: DashboardP
     }, []);
     const greeting = { text: dashboardGreeting?.text || localGreeting.text, icon: localGreeting.icon };
 
+    const firstAvailableSubject = useMemo(
+        () => subjects.find((s) => s.has_questions !== false),
+        [subjects]
+    );
+
     const unifiedQueue = useMemo(() => {
         const queue: UnifiedNotice[] = [];
 
@@ -184,11 +193,92 @@ export default function Dashboard({ apiBase = API_BASE, onNavigate }: DashboardP
             });
         }
 
+        // Priority 2: Student-specific streak / practice reminder
+        if (player.streak === 0 && !dismissedNoticeIds.has('student_streak_reminder')) {
+            queue.push({
+                id: 'student_streak_reminder',
+                message: 'Complete a quick practice session today to start your daily streak!',
+                priority: 2,
+                sticky: false,
+                icon: '🔥',
+                action_cta: firstAvailableSubject ? 'Practice Now' : undefined,
+                action_url: firstAvailableSubject ? 'chapterview' : undefined,
+            });
+        }
+
         return queue.sort((a, b) => a.priority - b.priority);
-    }, [activeNotice, dismissedNoticeIds]);
+    }, [activeNotice, dismissedNoticeIds, player.streak, firstAvailableSubject]);
 
     const [currentNoticeIdx, setCurrentNoticeIdx] = useState(0);
     const [isNoticePaused, setIsNoticePaused] = useState(false);
+
+    const [heroSlideIdx, setHeroSlideIdx] = useState(0);
+    const [isHeroPaused, setIsHeroPaused] = useState(false);
+
+    const heroSlides = useMemo(() => {
+        const questSlide = player.xp === 0
+            ? {
+                id: 'quest-start',
+                eyebrow: 'Featured Quest',
+                title: 'Welcome to the Arena! 🏟️',
+                description: 'Your learning journey begins now. Start practicing to earn your first XP and unlock ranks.',
+                cta: 'Start Your First Quest →',
+                onAction: () => firstAvailableSubject
+                    ? onNavigate('chapterview', firstAvailableSubject.id)
+                    : onNavigate('dashboard'),
+                icon: <Target className="w-10 h-10 text-brand-primary relative z-10" />,
+                bgIcon: <Target className="md:hidden absolute -right-4 top-1/2 -translate-y-1/2 w-32 h-32 text-brand-primary opacity-5 pointer-events-none" />,
+            }
+            : {
+                id: 'quest-continue',
+                eyebrow: 'Featured Quest',
+                title: 'Keep Grinding!',
+                description: 'Conquer a new topic today to keep your momentum going and earn bonus XP!',
+                cta: 'Jump into Practice →',
+                onAction: () => firstAvailableSubject
+                    ? onNavigate('chapterview', firstAvailableSubject.id)
+                    : onNavigate('dashboard'),
+                icon: <Target className="w-10 h-10 text-brand-primary relative z-10" />,
+                bgIcon: <Target className="md:hidden absolute -right-4 top-1/2 -translate-y-1/2 w-32 h-32 text-brand-primary opacity-5 pointer-events-none" />,
+            };
+
+        const productUpdates = [
+            {
+                id: 'update-analytics',
+                eyebrow: "What's New",
+                title: 'Track Recent & Lifetime Accuracy 📊',
+                description: 'Every subject, chapter, and topic card now shows your recent accuracy, lifetime accuracy, practices, and proficiency.',
+                cta: 'View Progress →',
+                onAction: () => onNavigate('analytics'),
+                icon: <Sparkles className="w-10 h-10 text-brand-primary relative z-10" />,
+                bgIcon: <Sparkles className="md:hidden absolute -right-4 top-1/2 -translate-y-1/2 w-32 h-32 text-brand-primary opacity-5 pointer-events-none" />,
+            },
+            {
+                id: 'update-ongoing',
+                eyebrow: 'Product Update',
+                title: 'Continuous Mastery, Your Pace 🚀',
+                description: 'Practice any topic as many times as you like—build your proficiency and earn XP with every session.',
+                cta: 'Explore Subjects →',
+                onAction: () => firstAvailableSubject
+                    ? onNavigate('chapterview', firstAvailableSubject.id)
+                    : onNavigate('dashboard'),
+                icon: <Trophy className="w-10 h-10 text-brand-primary relative z-10" />,
+                bgIcon: <Trophy className="md:hidden absolute -right-4 top-1/2 -translate-y-1/2 w-32 h-32 text-brand-primary opacity-5 pointer-events-none" />,
+            },
+        ];
+
+        return [questSlide, ...productUpdates];
+    }, [player.xp, firstAvailableSubject, onNavigate]);
+
+    useEffect(() => {
+        if (heroSlides.length <= 1 || isHeroPaused || shouldReduceMotion) return;
+        const timer = setInterval(() => {
+            setHeroSlideIdx((prev) => (prev + 1) % heroSlides.length);
+        }, 6000);
+        return () => clearInterval(timer);
+    }, [heroSlides.length, isHeroPaused, shouldReduceMotion]);
+
+    const activeHeroSlide = heroSlides[heroSlideIdx % heroSlides.length];
 
     const safeNoticeIdx = currentNoticeIdx >= unifiedQueue.length ? 0 : currentNoticeIdx;
     const currentNotice = unifiedQueue[safeNoticeIdx];
@@ -214,9 +304,9 @@ export default function Dashboard({ apiBase = API_BASE, onNavigate }: DashboardP
 
     return (
         <div className="w-full min-h-screen bg-transparent font-sans text-white flex flex-col relative">
-            <div className="p-4 pb-28 md:p-8 max-w-5xl mx-auto space-y-6 w-full flex-1">
+            <div className="p-4 pb-28 md:p-6 md:pl-20 max-w-7xl mx-auto space-y-5 w-full flex-1">
                 {/* Greeting Section */}
-                <div className="mt-2 md:mt-4 mb-6">
+                <div className="mt-1 mb-4">
                     {isLoading && !dashboardGreeting ? (
                         <div className="flex items-center gap-4">
                             <div className="flex flex-col gap-2">
@@ -238,10 +328,10 @@ export default function Dashboard({ apiBase = API_BASE, onNavigate }: DashboardP
 
                 {/* Dashboard Metrics Area */}
                 {isLoading ? (
-                    <div className="space-y-6">
-                        <MidnightSkeleton className="w-full h-32 rounded-[2.5rem]" />
-                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                            <MidnightSkeleton className="h-24 rounded-[2.5rem]" />
+                    <div className="space-y-5">
+                        <MidnightSkeleton className="w-full h-40 rounded-[2.5rem]" />
+                        <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+                            <MidnightSkeleton className="col-span-2 md:col-span-1 h-24 rounded-[2.5rem]" />
                             <MidnightSkeleton className="h-24 rounded-[2.5rem]" />
                             <MidnightSkeleton className="h-24 rounded-[2.5rem]" />
                         </div>
@@ -249,31 +339,79 @@ export default function Dashboard({ apiBase = API_BASE, onNavigate }: DashboardP
                 ) : fetchError ? (
                     <div role="alert" className="rounded-2xl border border-semantic-error/30 bg-semantic-error/10 p-5 text-semantic-error">{fetchError}</div>
                 ) : (
-                    <div className="space-y-6">
-                        {/* Primary Daily Goal */}
-                        <Card variant="gamified" className="p-1">
-                            <div className="p-5 md:p-6 relative z-10 flex flex-col md:flex-row items-center justify-between gap-6 overflow-hidden">
-                                <div className="flex-1 relative z-10">
-                                    <h3 className="text-brand-primary font-bold text-sm uppercase tracking-widest mb-1">Featured Quest</h3>
-                                    {player.xp === 0 ? (
-                                        <>
-                                            <h4 className="text-2xl font-black text-white mb-2">Welcome to the Arena! 🏟️</h4>
-                                            <p className="text-sm text-text-secondary mb-4">Your learning journey begins now. Start practicing to earn your first XP and unlock ranks.</p>
-                                            <Button size="sm" variant="primary" onClick={() => onNavigate('dashboard')} className="shadow-[0_0_15px_rgba(250,204,21,0.2)]">Start Your First Quest →</Button>
-                                        </>
-                                    ) : (
-                                        <>
-                                            <h4 className="text-2xl font-black text-white mb-2">Keep Grinding!</h4>
-                                            <p className="text-sm text-text-secondary mb-4">Conquer a new topic today to keep your momentum going and earn bonus XP!</p>
-                                            <Button size="sm" variant="primary" onClick={() => onNavigate('dashboard')} className="shadow-[0_0_15px_rgba(250,204,21,0.2)]">Jump into Practice →</Button>
-                                        </>
-                                    )}
+                    <div className="space-y-5">
+                        {/* Primary Daily Goal & Product Updates Slider */}
+                        <Card
+                            variant="gamified"
+                            className="p-1 flex flex-col justify-between"
+                            onMouseEnter={() => setIsHeroPaused(true)}
+                            onMouseLeave={() => setIsHeroPaused(false)}
+                        >
+                            <div className="p-5 md:p-6 relative z-10 flex flex-col justify-between gap-4 overflow-hidden h-full">
+                                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
+                                    <div className="flex-1 relative z-10 min-w-0">
+                                        <h3 className="text-brand-primary font-bold text-xs uppercase tracking-widest mb-1">
+                                            {activeHeroSlide.eyebrow}
+                                        </h3>
+                                        <h4 className="text-xl md:text-2xl font-black text-white mb-2 leading-tight">
+                                            {activeHeroSlide.title}
+                                        </h4>
+                                        <p className="text-sm text-text-secondary mb-4 line-clamp-2">
+                                            {activeHeroSlide.description}
+                                        </p>
+                                        <Button
+                                            size="sm"
+                                            variant="primary"
+                                            onClick={activeHeroSlide.onAction}
+                                            className="shadow-[0_0_15px_rgba(250,204,21,0.2)]"
+                                        >
+                                            {activeHeroSlide.cta}
+                                        </Button>
+                                    </div>
+                                    <div className="hidden md:flex shrink-0 items-center justify-center bg-bg-surface-elevated border-2 border-brand-primary/30 p-4 rounded-2xl shadow-inner relative overflow-hidden">
+                                        {activeHeroSlide.icon}
+                                    </div>
+                                    {activeHeroSlide.bgIcon}
                                 </div>
-                                <div className="hidden md:flex shrink-0 items-center justify-center bg-bg-surface-elevated border-2 border-brand-primary/30 p-4 rounded-2xl shadow-inner relative overflow-hidden">
-                                    <Target className="w-10 h-10 text-brand-primary animate-pulse relative z-10" />
-                                </div>
-                                {/* Mobile-only watermark icon */}
-                                <Target className="md:hidden absolute -right-4 top-1/2 -translate-y-1/2 w-32 h-32 text-brand-primary opacity-5 pointer-events-none" />
+
+                                {/* Slider Controls */}
+                                {heroSlides.length > 1 && (
+                                    <div className="flex items-center justify-between pt-2 border-t border-white/5 relative z-10">
+                                        <div className="flex items-center gap-1.5">
+                                            {heroSlides.map((slide, idx) => (
+                                                <button
+                                                    key={slide.id}
+                                                    type="button"
+                                                    onClick={() => setHeroSlideIdx(idx)}
+                                                    aria-label={`Go to slide ${idx + 1}`}
+                                                    className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                                                        idx === heroSlideIdx % heroSlides.length
+                                                            ? 'w-6 bg-brand-primary'
+                                                            : 'w-1.5 bg-white/20 hover:bg-white/40'
+                                                    }`}
+                                                />
+                                            ))}
+                                        </div>
+                                        <div className="flex items-center gap-1">
+                                            <button
+                                                type="button"
+                                                onClick={() => setHeroSlideIdx((prev) => (prev - 1 + heroSlides.length) % heroSlides.length)}
+                                                aria-label="Previous slide"
+                                                className="p-1.5 rounded-lg text-text-secondary hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                                            >
+                                                <ChevronLeft className="w-4 h-4" />
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => setHeroSlideIdx((prev) => (prev + 1) % heroSlides.length)}
+                                                aria-label="Next slide"
+                                                className="p-1.5 rounded-lg text-text-secondary hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                                            >
+                                                <ChevronRight className="w-4 h-4" />
+                                            </button>
+                                        </div>
+                                    </div>
+                                )}
                             </div>
                         </Card>
 
@@ -363,7 +501,7 @@ export default function Dashboard({ apiBase = API_BASE, onNavigate }: DashboardP
                 )}
 
                 {/* Arsenal */}
-                <Card variant="default" className="mb-10 group">
+                <Card variant="default" className="mb-10">
                     <div className="mb-6">
                         <h3 className="text-2xl font-black text-text-primary tracking-tight flex items-center gap-2 mb-1">
                             <Swords className="w-6 h-6 text-brand-primary fill-brand-primary"/> My Arsenal
@@ -374,88 +512,49 @@ export default function Dashboard({ apiBase = API_BASE, onNavigate }: DashboardP
                     <div className="grid grid-cols-1 gap-4 relative z-10">
                         {isLoading ? (
                             Array.from({ length: 3 }).map((_, i) => (
-                                <MidnightSkeleton key={i} className="w-full h-24 rounded-[2rem]" />
+                                <MidnightSkeleton key={i} className="w-full h-36 rounded-[2rem]" />
                             ))
                         ) : fetchError ? (
                             <div role="alert" className="col-span-1 text-center text-semantic-error py-8">{fetchError}</div>
                         ) : subjects.length > 0 ? (
-                            subjects.map((sub, idx) => (
-                                <Card
-                                    variant="interactive"
+                            subjects.map((sub) => (
+                                <LearningCard
                                     key={sub.id}
-                                    onClick={() => onNavigate('chapterview', sub.id)}
-                                    className="w-full flex flex-col gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2 focus-visible:ring-offset-bg-app"
-                                    tabIndex={0}
-                                    onKeyDown={(e) => {
-                                        if (e.key === 'Enter' || e.key === ' ') {
-                                            e.preventDefault();
-                                            onNavigate('chapterview', sub.id);
-                                        }
-                                    }}
-                                >
-                                    <div className="grid grid-cols-[1fr_auto] gap-4 items-start w-full">
-                                        <div className="overflow-hidden">
-                                            <div className="flex items-center gap-3 mb-1">
-                                                <div className="shrink-0 w-8 h-8 rounded-lg font-black flex items-center justify-center text-sm border shadow-inner bg-brand-primary/10 text-brand-primary border-brand-primary/30">
+                                    lockedReason={sub.has_questions === false ? NO_QUESTIONS : undefined}
+                                    onOpen={() => onNavigate('chapterview', sub.id)}
+                                    heading={
+                                        <div className="min-w-0 flex-1 overflow-hidden">
+                                            <div className="flex items-center gap-3 min-w-0">
+                                                <div className="shrink-0 w-9 h-9 rounded-xl font-black flex items-center justify-center text-sm border shadow-inner bg-brand-primary/10 text-brand-primary border-brand-primary/30">
                                                     {getIcon(sub.icon || '', "w-4 h-4")}
                                                 </div>
-                                                <h4 className="font-black text-lg text-text-primary group-hover:text-brand-primary transition-colors leading-tight truncate">
-                                                    {sub.name}
-                                                </h4>
+                                                <div className="min-w-0 flex-1">
+                                                    <div className="flex items-center gap-2.5 min-w-0">
+                                                        <h4 className="font-black text-lg text-text-primary group-hover/learning:text-brand-primary transition-colors leading-tight truncate">
+                                                            {sub.name}
+                                                        </h4>
+                                                        {sub.total_xp !== undefined && (
+                                                            <span className="shrink-0 text-[11px] font-black text-brand-primary bg-brand-primary/10 border border-brand-primary/20 px-2 py-0.5 rounded-full">
+                                                                {sub.total_xp} XP
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    {sub.curriculum_medium?.toLowerCase() !== 'english' && (
+                                                        <span className="text-xs font-bold text-text-secondary block truncate mt-0.5">
+                                                            {sub.name_translations?.[sub.curriculum_medium?.toLowerCase() === 'hindi' ? 'hi' : sub.curriculum_medium?.toLowerCase().substring(0, 2) || 'hi'] || sub.name_translations?.hi}
+                                                        </span>
+                                                    )}
+                                                </div>
                                             </div>
-                                            {sub.curriculum_medium?.toLowerCase() !== 'english' && (
-                                                <span className="text-sm font-bold text-text-secondary mt-0.5 block pl-11 truncate">
-                                                    {sub.name_translations?.[sub.curriculum_medium?.toLowerCase() === 'hindi' ? 'hi' : sub.curriculum_medium?.toLowerCase().substring(0, 2) || 'hi'] || sub.name_translations?.hi}
-                                                </span>
-                                            )}
                                         </div>
-                                        <button tabIndex={-1} className="shrink-0 w-10 h-10 bg-bg-surface border-2 border-brand-primary text-brand-primary rounded-xl group-hover:bg-brand-primary group-hover:text-black transition-colors flex items-center justify-center">
-                                            <ChevronRight className="w-5 h-5 ml-0.5" />
-                                        </button>
-                                    </div>
-                                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-2 pt-3 border-t border-white/5">
-                                        {(() => {
-                                            const acc = sub.accuracy?.recent.evidence_sufficient
-                                                ? sub.accuracy.recent.accuracy_percentage || 0 : 0;
-                                            let variant: 'active' | 'info' | 'default' = 'default';
-                                            let struggleMessage = "Not Started";
-                                            
-                                            if (acc >= 70) {
-                                                variant = 'active';
-                                                struggleMessage = "Mastered";
-                                            } else if (sub.accuracy?.recent.evidence_sufficient) {
-                                                variant = 'info';
-                                                struggleMessage = "In Progress";
-                                            }
-                                            
-                                            return (
-                                                <Badge variant={variant} className="!text-[10px]">
-                                                    {struggleMessage}
-                                                </Badge>
-                                            );
-                                        })()}
-                                        
-                                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] sm:text-xs font-semibold text-text-secondary uppercase tracking-widest ml-auto justify-end">
-                                            <span className="whitespace-nowrap flex items-center gap-1">
-                                                Recent accuracy: <span className="text-brand-primary">{recentAccuracyLabel(sub.accuracy)}</span>
-                                            </span>
-                                            
-                                            {sub.total_chapters !== undefined && sub.total_chapters > 0 && (
-                                                <span className="hidden sm:flex whitespace-nowrap items-center gap-2">
-                                                    <span className="text-border-subtle">•</span>
-                                                    <span>Chapters: {sub.chapters_completed} / {sub.total_chapters}</span>
-                                                </span>
-                                            )}
-                                            
-                                            {sub.total_xp !== undefined && (
-                                                <span className="whitespace-nowrap flex items-center gap-2">
-                                                    <span className="text-border-subtle">•</span>
-                                                    <span className="text-brand-primary font-black drop-shadow-[0_0_8px_rgba(250,204,21,0.5)]">{sub.total_xp} XP</span>
-                                                </span>
-                                            )}
-                                        </div>
-                                    </div>
-                                </Card>
+                                    }
+                                >
+                                    <StatStrip
+                                        accuracy={sub.accuracy}
+                                        practices={sub.learning_analytics?.completed_topic_practices ?? 0}
+                                        proficiency={sub.learning_analytics?.proficiency}
+                                    />
+                                </LearningCard>
                             ))
                         ) : (
                             <div className="col-span-1 flex flex-col items-center justify-center text-center text-text-secondary py-12 px-6 md:px-10 bg-bg-surface rounded-[2rem] border-2 border-border-subtle/50 border-dashed">

@@ -30,7 +30,7 @@ test('shared authentication components in Chromium', async context => {
     const server = await createServer({
         root: fileURLToPath(new URL('../', import.meta.url)),
         cacheDir: join(temp, 'vite-cache'),
-        server: { host: '127.0.0.1', port: 0, hmr: false },
+        server: { host: '127.0.0.1', port: 0, hmr: false, watch: { ignored: ['**/schollygo-auth-tests-*/**'] } },
         plugins: [{
             name: 'auth-component-test-page',
             configureServer(server) {
@@ -50,10 +50,10 @@ test('shared authentication components in Chromium', async context => {
     context.after(() => server.close());
     await server.listen();
     const { port } = server.httpServer.address();
-    for (const [device, width, height] of [['mobile', 390, 800], ['tablet', 768, 1024], ['desktop', 1280, 900]]) {
+    for (const [device, width, height] of [['short-phone', 360, 440], ['mobile', 390, 800], ['tablet', 768, 1024], ['desktop', 1280, 900]]) {
         await context.test(device, async viewport => {
             const { stdout, stderr } = await promisify(execFile)(chrome, [
-                '--headless', '--force-prefers-reduced-motion', '--disable-gpu', '--disable-background-networking', '--no-first-run',
+                '--headless', '--force-prefers-reduced-motion', '--disable-gpu', '--disable-software-rasterizer', '--disable-background-networking', '--no-first-run',
                 `--window-size=${width},${height}`, '--virtual-time-budget=25000', '--dump-dom',
                 `--user-data-dir=${join(temp, device)}`, `http://127.0.0.1:${port}/__auth-tests?width=${width}`
             ], { timeout: 35000, windowsHide: true });

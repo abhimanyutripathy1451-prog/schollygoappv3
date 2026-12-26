@@ -17,18 +17,18 @@ export const Card = React.forwardRef<HTMLDivElement, CardProps>(
         break;
         
       case 'gamified':
-        variantClasses = 'bg-bg-surface border border-brand-primary/25 shadow-[0_0_25px_rgba(250,204,21,0.08)] group';
+        variantClasses = 'bg-bg-surface border border-brand-primary/25 shadow-[0_0_25px_rgba(250,204,21,0.08)] group/featured';
         overlays = (
-          <div className="absolute inset-0 bg-gradient-to-r from-brand-primary/10 via-orange-500/10 to-brand-primary/10 opacity-50 group-hover:opacity-100 transition-opacity duration-500 pointer-events-none z-0"></div>
+          <div className="absolute inset-0 bg-gradient-to-r from-brand-primary/10 via-orange-500/10 to-brand-primary/10 opacity-50 group-hover/featured:opacity-100 transition-opacity duration-500 pointer-events-none z-0"></div>
         );
         break;
         
       case 'interactive':
-        variantClasses = 'bg-bg-app border border-white/[0.05] hover:border-brand-primary hover:bg-bg-surface-elevated/30 shadow-inner hover:shadow-[0_5px_15px_rgba(250,204,21,0.15)] cursor-pointer group active:scale-[0.98]';
+        variantClasses = 'bg-bg-app border border-white/[0.05] hover:border-brand-primary hover:bg-bg-surface-elevated/30 shadow-inner hover:shadow-[0_5px_15px_rgba(250,204,21,0.15)] cursor-pointer active:scale-[0.98]';
         break;
         
       case 'locked':
-        variantClasses = 'bg-bg-secondary border border-border-subtle/30 opacity-60 select-none cursor-not-allowed pointer-events-none filter grayscale-[50%]';
+        variantClasses = 'bg-bg-app border border-border-subtle select-none cursor-not-allowed grayscale';
         break;
     }
 

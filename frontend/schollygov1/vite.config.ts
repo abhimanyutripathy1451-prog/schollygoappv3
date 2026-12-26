@@ -8,6 +8,7 @@ import { createSessionProxy } from './session/proxy.mjs';
 function attachProxy(server: ViteDevServer | PreviewServer) {
   const proxy = createSessionProxy({
     database: ':memory:',
+    apiOrigin: 'http://127.0.0.1:8000',
     origin: req => {
       const host = req.headers.host;
       if (!/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host)) return null;

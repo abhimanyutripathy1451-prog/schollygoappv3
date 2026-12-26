@@ -83,7 +83,9 @@ test('a waiting worker respects active workflows and updates once without changi
     await page.getByText('Log In', { exact: true }).click();
     await button('Later').click();
     await idleWithoutPrompt();
+    await page.focus('#loginUsername');
     await page.fill('#loginUsername', student.username);
+    await page.focus('#loginPin');
     await page.fill('#loginPin', '093826');
     await button('Sign In').click();
     await page.getByText(subject.name).first().waitFor();
@@ -101,7 +103,8 @@ test('a waiting worker respects active workflows and updates once without changi
     await button('Cancel').click();
     await prompt.waitFor();
     await button('CONTINUE').click();
-    await page.getByText('Change Mobile Number').waitFor();
+    await page.getByPlaceholder('Mobile number').waitFor();
+    assert.equal(await page.getByPlaceholder('Mobile number').isEditable(), false);
     await button('CONTINUE').click();
     await button('Generate New Recovery Code').click();
     await page.fill('#securityCurrentPin', '093826');

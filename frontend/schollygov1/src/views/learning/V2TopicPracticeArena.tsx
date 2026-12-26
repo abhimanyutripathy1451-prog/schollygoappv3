@@ -1,15 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertCircle, Check, ClipboardList, Home, Loader2, Play, RotateCcw, TriangleAlert, X } from 'lucide-react';
+import { AcademicContent } from '../../components/ui/AcademicContent';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { useAuthStore } from '../../stores/auth';
 
-type Option = { id: string; text: string | null; image_url: string | null };
+type Option = { id: string; text: string | null; image_url: string | null; image_alt?: string | null };
 type Question = {
     issued_question_id: number;
     question_id?: number;
     sequence_order: number;
     question_text: string;
+    question_image_alt?: string | null;
+    content_format_version?: string;
     question_image_url: string | null;
     question_type: 'mcq' | 'msq' | 'true_false';
     options: Option[];
@@ -40,7 +43,72 @@ type CompleteResponse = {
     }>;
 };
 type Phase = 'starting' | 'question' | 'feedback' | 'completing' | 'result' | 'review' | 'error';
-type ReviewedAnswer = { question: Question; selected_option_ids: string[] };
+type ReviewedAnswer = CompleteResponse['results'][number] & {
+    question: Question | null;
+    response_status: 'answered' | 'skipped' | 'unanswered';
+    selected_option_ids: string[];
+};
+
+function Stem({ question }: { question: Question }) {
+    return <AcademicContent source={question.question_text} format={question.content_format_version}
+        imageUrl={question.question_image_url} imageAlt={question.question_image_alt} />;
+}
+
+function OptionContent({ question, option }: { question: Question; option: Option }) {
+    return <AcademicContent variant="option" source={option.text ?? ''}
+        format={question.content_format_version} imageUrl={option.image_url} imageAlt={option.image_alt} />;
+}
+
+function ReviewCard({ item }: { item: ReviewedAnswer }) {
+    const { question, response_status, is_correct } = item;
+    const outcome = response_status === 'skipped' ? 'Skipped' : response_status === 'unanswered'
+        ? 'Unanswered' : is_correct == null ? 'Result unavailable' : is_correct ? 'Correct' : 'Incorrect';
+    const heading = useRef<HTMLHeadingElement>(null);
+    useEffect(() => {
+        heading.current?.focus({ preventScroll: true });
+        heading.current?.scrollIntoView({ block: 'start' });
+    }, [item]);
+    const ids = new Set(question?.options.map(option => option.id));
+    const knownKey = item.correct_answers.length > 0 &&
+        item.correct_answers.every(id => typeof id === 'string' && ids.has(id));
+    return <article className="min-w-0 space-y-5">
+        <h2 ref={heading} tabIndex={-1} className="scroll-mt-40 text-xl font-black">
+            {outcome}{question && <span className="ml-3 text-sm text-text-secondary">
+                {{ mcq: 'Single choice', msq: 'Multiple select', true_false: 'True or False' }[question.question_type]}
+            </span>}
+        </h2>
+        {question ? <>
+            <Stem question={question} />
+            {!knownKey && <p>Correct options unavailable for this snapshot.</p>}
+            <ol aria-label="Reviewed options" className="space-y-3">
+                {question.options.map((option, index) => {
+                    const chosen = item.selected_option_ids.includes(option.id);
+                    const correct = knownKey && item.correct_answers.includes(option.id);
+                    const label = correct ? (chosen ? 'Selected and correct' : 'Correct answer')
+                        : chosen ? (knownKey ? 'Selected and incorrect' : 'Selected') : 'Not selected';
+                    const style = correct ? 'border-semantic-success bg-semantic-success/10' :
+                        chosen && knownKey ? 'border-semantic-error bg-semantic-error/10' : 'border-border-subtle bg-bg-surface';
+                    return <li key={option.id} className={'flex gap-3 rounded-2xl border-2 p-4 ' + style}>
+                        <span className="font-black">{String.fromCharCode(65 + index)}</span>
+                        <div className="min-w-0 flex-1">
+                            <OptionContent question={question} option={option} />
+                            <span className="mt-2 flex items-center gap-1 text-xs font-bold">
+                                {correct ? <Check aria-hidden size={16} /> : chosen && knownKey ? <X aria-hidden size={16} /> : null}
+                                {label}
+                            </span>
+                        </div>
+                    </li>;
+                })}
+            </ol>
+            <section className="min-w-0 space-y-3 rounded-2xl border border-border-subtle bg-bg-surface p-4">
+                <h3 className="font-black">Explanation</h3>
+                {item.explanation ? <AcademicContent variant="explanation" source={item.explanation}
+                    format={question.content_format_version} /> : <p>No explanation recorded.</p>}
+            </section>
+        </> : <p>The original question is unavailable.</p>}
+    </article>;
+}
+
 
 function errorMessage(data: any, status: number): string {
     const detail = data?.detail;
@@ -82,6 +150,8 @@ export default function V2TopicPracticeArena({ topic, chapter, apiBase, onBack, 
     const [totalQuestions, setTotalQuestions] = useState(10);
     const [result, setResult] = useState<CompleteResponse | null>(null);
     const [reviewedAnswers, setReviewedAnswers] = useState<ReviewedAnswer[]>([]);
+    const [reviewLoading, setReviewLoading] = useState(false);
+    const [reviewError, setReviewError] = useState(false);
     const [reviewIndex, setReviewIndex] = useState(0);
     const [reportOpen, setReportOpen] = useState(false);
     const [reportIssue, setReportIssue] = useState('unclear');
@@ -106,20 +176,8 @@ export default function V2TopicPracticeArena({ topic, chapter, apiBase, onBack, 
     }, [countdown, introReady, isChapterQuiz]);
 
     const correctOptionIds = (currentQuestion: Question, answerFeedback: Feedback | null): Set<string> => {
-        const answers = [...(answerFeedback?.correct_option_ids || []), ...(answerFeedback?.correct_answers || [])];
-        const ids = new Set<string>();
-        for (const answer of answers) {
-            const value = typeof answer === 'object' ? answer?.id || answer?.text : String(answer);
-            if (!value) continue;
-            const normalizedId = value.startsWith('opt_') ? value : `opt_${value}`;
-            const option = currentQuestion.options.find(item =>
-                item.id === value || item.id === normalizedId || item.text === value);
-            if (option) ids.add(option.id);
-        }
-        if (ids.size === 0 && answerFeedback?.is_correct === true) {
-            selected.forEach(id => ids.add(id));
-        }
-        return ids;
+        const ids = new Set(answerFeedback?.correct_answers ?? []);
+        return new Set(currentQuestion.options.filter(option => ids.has(option.id)).map(option => option.id));
     };
 
     const { authenticatedFetch } = useAuthStore();
@@ -146,6 +204,7 @@ export default function V2TopicPracticeArena({ topic, chapter, apiBase, onBack, 
         setError(null);
         setQuestion(null);
         setResult(null);
+        setReviewError(false);
         setReviewedAnswers([]);
         setReviewIndex(0);
         if (!scopeCode) {
@@ -219,13 +278,7 @@ export default function V2TopicPracticeArena({ topic, chapter, apiBase, onBack, 
                 throw new Error('The answer response is incomplete.');
             }
             setSelected(choice);
-            setReviewedAnswers(previous => {
-                const answer = { question, selected_option_ids: payload.selected_option_ids };
-                const index = previous.findIndex(item => item.question.issued_question_id === question.issued_question_id);
-                if (index < 0) return [...previous, answer];
-                return previous.map((item, position) => position === index ? answer : item);
-            });
-            setFeedback(data.feedback || null);
+            setFeedback(isChapterQuiz ? null : data.feedback || null);
             setUpcoming(data.next_question || null);
             setReadyToComplete(data.ready_to_complete);
             setPhase('feedback');
@@ -271,6 +324,34 @@ export default function V2TopicPracticeArena({ topic, chapter, apiBase, onBack, 
             setPhase('question');
         } else {
             setError('The next question is unavailable.');
+        }
+    };
+
+    const openReview = async () => {
+        const id = sessionId.current;
+        if (!completed.current || !id || reviewLoading || !result) return;
+        setReviewIndex(0);
+        if (reviewedAnswers.length) {
+            setPhase('review');
+            return;
+        }
+        setReviewLoading(true);
+        setReviewError(false);
+        try {
+            const response = await authenticatedFetch(
+                apiBase.replace(/\/$/, '') + '/quiz-sessions/' + encodeURIComponent(id) + '/review',
+                { method: 'GET', cache: 'no-store' }
+            );
+            if (!response.ok) throw new Error('Review unavailable');
+            const items: ReviewedAnswer[] = await response.json();
+            if (!Array.isArray(items) || !items.length) throw new Error('Missing snapshots');
+            if (sessionId.current !== id || !completed.current) return;
+            setReviewedAnswers(items);
+            setPhase('review');
+        } catch {
+            setReviewError(true);
+        } finally {
+            setReviewLoading(false);
         }
     };
 
@@ -358,13 +439,14 @@ export default function V2TopicPracticeArena({ topic, chapter, apiBase, onBack, 
                     <div className="h-full rounded-full bg-brand-primary transition-all duration-500"
                         style={{ width: `${100 * (question.sequence_order - 1) / totalQuestions}%` }} />
                 </div>
-                <h1 className="mt-9 text-2xl font-black leading-tight tracking-tight text-white sm:text-3xl">{question.question_text}</h1>
+                <section aria-label="Question" className="mt-9">
+                    <Stem question={question} />
+                </section>
                 <p className="mt-2 text-sm font-black uppercase tracking-wide text-brand-primary">
                     {question.question_type === 'msq' ? 'Select all that apply' : 'Select one answer'}
                 </p>
-                {question.question_image_url && <img src={question.question_image_url} alt="Question reference" className="mt-6 max-h-72 rounded-xl object-contain" />}
-                <div className="mt-8 space-y-4">
-                    {question.options.map(option => {
+                <div role="group" aria-label="Answer options" className="mt-8 space-y-4">
+                    {question.options.map((option, index) => {
                         const isSelected = selected.includes(option.id);
                         const isCorrect = phase === 'feedback' && correctOptionIds(question, feedback).has(option.id);
                         const isWrongSelection = phase === 'feedback' && feedback?.is_correct === false && isSelected && !isCorrect;
@@ -373,11 +455,11 @@ export default function V2TopicPracticeArena({ topic, chapter, apiBase, onBack, 
                             onClick={() => setSelected(current => question.question_type === 'msq'
                                 ? current.includes(option.id) ? current.filter(id => id !== option.id) : [...current, option.id]
                                 : [option.id])}
-                            className={`flex min-h-[72px] w-full items-center gap-4 rounded-3xl border-2 px-5 py-4 text-left text-base font-bold transition-colors sm:text-lg ${
+                            className={`focus-visible:outline-2 focus-visible:outline-brand-primary flex min-h-[72px] w-full items-center gap-4 rounded-3xl border-2 px-5 py-4 text-left text-base font-bold transition-colors sm:text-lg ${
                                 isCorrect ? 'border-semantic-success bg-semantic-success/10' :
                                 isWrongSelection ? 'border-semantic-error bg-semantic-error/10' :
                                 isSelected ? 'border-brand-primary bg-brand-primary/10' :
-                                'border-white/5 bg-slate-900/80 hover:border-brand-primary/40'
+                                'border-border-subtle bg-bg-surface hover:border-brand-primary/40'
                             }`}>
                             <span aria-hidden="true" className={`flex h-6 w-6 shrink-0 items-center justify-center border-2 ${question.question_type === 'msq' ? 'rounded-md' : 'rounded-full'} ${
                                 isCorrect ? 'border-semantic-success text-semantic-success' :
@@ -388,17 +470,24 @@ export default function V2TopicPracticeArena({ topic, chapter, apiBase, onBack, 
                                     isWrongSelection ? <X className="h-4 w-4" strokeWidth={3} /> :
                                     isSelected ? <Check className="h-4 w-4" strokeWidth={3} /> : null}
                             </span>
-                            <span className="min-w-0 flex-1">{option.text}</span>
-                            {option.image_url && <img src={option.image_url} alt={`Option ${option.id}`} className="max-h-28 max-w-32 object-contain" />}
+                            <span className="font-black text-text-primary">{String.fromCharCode(65 + index)}</span>
+                            <div className="min-w-0 flex-1">
+                                <OptionContent option={option} question={question} />
+                            </div>
+                            {isCorrect && <span className="sr-only">Correct answer</span>}
+                            {isWrongSelection && <span className="sr-only">Incorrect selection</span>}
                         </button>;
                     })}
                 </div>
-                {phase === 'feedback' && feedback && <div className="mt-6 rounded-2xl border-2 border-brand-primary/40 bg-slate-900/80 p-5 sm:p-6">
+                {phase === 'feedback' && feedback && <div className="mt-6 rounded-2xl border-2 border-brand-primary/40 bg-bg-surface p-5 sm:p-6">
                     {feedback.explanation ? <>
                         <p className="flex items-center gap-2 text-xs font-black uppercase tracking-widest text-brand-primary">
                             <AlertCircle className="h-4 w-4" /> Explanation
                         </p>
-                        <p className="mt-3 text-sm leading-relaxed text-white sm:text-base">{feedback.explanation}</p>
+                        <div className="mt-3" role="status">
+                            <AcademicContent variant="explanation" source={feedback.explanation}
+                                format={question.content_format_version} />
+                        </div>
                     </> : <p className="font-bold">{feedback.is_correct ? 'Correct' : 'Not quite'}</p>}
                 </div>}
                 {phase === 'feedback' && isChapterQuiz && !feedback &&
@@ -408,85 +497,64 @@ export default function V2TopicPracticeArena({ topic, chapter, apiBase, onBack, 
                 <button type="button" disabled={busy.current || (phase === 'question' && selected.length === 0)}
                     onClick={() => phase === 'question' ? void submitAnswer(selected) : continueRound()}
                     className="mt-8 flex min-h-14 w-full items-center justify-center rounded-xl bg-brand-primary px-5 text-sm font-black uppercase tracking-widest text-black transition-colors hover:bg-yellow-300 disabled:cursor-not-allowed disabled:opacity-50">
-                    {phase === 'question' ? 'Check Answer' : readyToComplete ? 'Finish and Save Result' : 'Next Question'}
+                    {phase === 'question' ? (isChapterQuiz ? 'Submit Answer' : 'Check Answer') : readyToComplete ? 'Finish and Save Result' : 'Next Question'}
                 </button>
             </> : phase === 'result' && result ? <div className="mx-auto flex min-h-[80vh] max-w-2xl flex-col items-center justify-center py-12 text-center">
-                <h1 className="max-w-2xl text-4xl font-black leading-tight tracking-tight text-white sm:text-5xl">
+                <h1 className="max-w-2xl text-4xl font-black leading-tight tracking-tight text-text-primary sm:text-5xl">
                     {result.score / result.total_questions >= 0.8 ? 'Excellent Work!' : 'Keep Going! Practice Makes Perfect.'}
                 </h1>
-                <p className="mt-3 text-xs font-black uppercase tracking-widest text-blue-300">{isChapterQuiz ? chapter?.title || 'Chapter Quiz' : topic?.title || 'Topic Practice'}</p>
-                <div className="mt-8 w-full max-w-md rounded-[2rem] border border-white/10 bg-slate-900/80 px-6 py-7 shadow-xl">
-                    <h2 className="text-xl font-black text-white">{isChapterQuiz ? 'Chapter Quiz Result' : 'Practice Result'}</h2>
-                    <p className="mt-5 text-xs font-black uppercase tracking-wider text-blue-300">Accuracy: {result.score} / {result.total_questions} correct</p>
-                    <div className="mt-4 h-4 overflow-hidden rounded-full bg-white/10" role="progressbar" aria-valuenow={result.score}
+                <p className="mt-3 text-xs font-black uppercase tracking-widest text-text-secondary">{isChapterQuiz ? chapter?.title || 'Chapter Quiz' : topic?.title || 'Topic Practice'}</p>
+                <div className="mt-8 w-full max-w-md rounded-[2rem] border border-border-subtle bg-bg-surface px-6 py-7 shadow-xl">
+                    <h2 className="text-xl font-black text-text-primary">{isChapterQuiz ? 'Chapter Quiz Result' : 'Practice Result'}</h2>
+                    <p className="mt-5 text-xs font-black uppercase tracking-wider text-text-secondary">Accuracy: {result.score} / {result.total_questions} correct</p>
+                    <div className="mt-4 h-4 overflow-hidden rounded-full bg-border-subtle" role="progressbar" aria-valuenow={result.score}
                         aria-valuemin={0} aria-valuemax={result.total_questions} aria-label="Quiz score">
                         <div className="h-full bg-brand-primary" style={{ width: `${100 * result.score / result.total_questions}%` }} />
                     </div>
-                    <p className="mt-4 text-sm font-black text-white">{Math.round(100 * result.score / result.total_questions)}% correct this round</p>
-                    <p className="mt-3 text-sm text-blue-300">{result.score === result.total_questions
+                    <p className="mt-4 text-sm font-black text-text-primary">{Math.round(100 * result.score / result.total_questions)}% correct this round</p>
+                    <p className="mt-3 text-sm text-text-secondary">{result.score === result.total_questions
                         ? 'Great work! You answered every question correctly.'
                         : 'Review your answers and keep practising.'}</p>
-                    <p className="mt-3 text-sm font-bold text-brand-primary">{result.earned_xp} XP earned</p>
+                    <p className="mt-3 text-sm font-bold text-text-primary">{result.earned_xp} XP earned</p>
                     {result.reward?.cap_limited_reason && (
                         <p className="mt-2 text-xs text-text-secondary">XP was limited by today’s reward policy.</p>
                     )}
                 </div>
                 <div className="mt-8 flex w-full max-w-md flex-col gap-3">
-                    <button type="button" onClick={playAgain}
+                    <button type="button" disabled={reviewLoading} onClick={playAgain}
                         className="flex min-h-14 w-full items-center justify-center gap-2 rounded-xl bg-brand-primary px-5 text-sm font-black uppercase tracking-widest text-black hover:bg-yellow-300">
                         <RotateCcw className="h-5 w-5" /> Play Again
                     </button>
-                    <button type="button" onClick={() => { setReviewIndex(0); setPhase('review'); }} disabled={reviewedAnswers.length === 0}
-                        className="flex min-h-14 w-full items-center justify-center gap-2 rounded-xl border border-white/10 px-5 text-sm font-black uppercase tracking-widest text-blue-300 hover:border-brand-primary/40 disabled:opacity-40">
-                        <ClipboardList className="h-5 w-5" /> Review Answers
+                    {reviewError && <p role="alert">Unable to load answers. Try Review Answers again.</p>}
+                    <button type="button" onClick={openReview} disabled={reviewLoading}
+                        className="flex min-h-14 w-full items-center justify-center gap-2 rounded-xl border border-border-subtle px-5 text-sm font-black uppercase tracking-widest text-text-secondary hover:border-brand-primary/40 disabled:opacity-40">
+                        <ClipboardList className="h-5 w-5" /> {reviewLoading ? 'Loading review...' : 'Review Answers'}
                     </button>
                     <button type="button" onClick={requestLeave}
-                        className="flex min-h-14 w-full items-center justify-center gap-2 text-sm font-black uppercase tracking-widest text-blue-300 hover:text-white">
+                        className="flex min-h-14 w-full items-center justify-center gap-2 text-sm font-black uppercase tracking-widest text-text-secondary hover:text-text-primary">
                         <Home className="h-5 w-5" /> Back to Chapter
                     </button>
                 </div>
-            </div> : phase === 'review' && result ? <div className="mx-auto max-w-2xl py-8">
+            </div> : phase === 'review' && result ? <div className="mx-auto min-w-0 max-w-2xl py-8 text-text-primary">
                 <div className="flex items-center justify-between gap-4">
                     <h1 className="text-2xl font-black">Review Answers</h1>
                     <button type="button" onClick={() => setPhase('result')} aria-label="Back to result"
-                        className="rounded-lg p-2 text-text-secondary hover:bg-white/10 hover:text-white"><X className="h-5 w-5" /></button>
+                        className="min-h-11 min-w-11 rounded-lg p-3 text-text-primary hover:bg-bg-surface"><X className="h-5 w-5" /></button>
                 </div>
-                {(() => {
-                    const item = reviewedAnswers[reviewIndex];
-                    if (!item) return <p className="mt-6 text-text-secondary">No answers are available to review.</p>;
-                    const outcome = result.results.find(row => row.issued_question_id === item.question.issued_question_id);
-                    const correctIds = correctOptionIds(item.question, { is_correct: outcome?.is_correct ?? null,
-                        correct_answers: outcome?.correct_answers });
-                    return <div className="mt-7 space-y-5">
-                        <p className="text-xs font-black uppercase tracking-widest text-blue-300">Question {reviewIndex + 1} / {reviewedAnswers.length}</p>
-                        <h2 className="text-xl font-black leading-snug sm:text-2xl">{item.question.question_text}</h2>
-                        {item.question.question_image_url && <img src={item.question.question_image_url} alt="Question reference" className="max-h-72 rounded-xl object-contain" />}
-                        <div className="space-y-3">
-                            {item.question.options.map(option => {
-                                const correct = correctIds.has(option.id);
-                                const chosen = item.selected_option_ids.includes(option.id);
-                                return <div key={option.id} className={`flex items-center gap-3 rounded-2xl border-2 px-4 py-3 font-bold ${
-                                    correct ? 'border-semantic-success bg-semantic-success/10' :
-                                    chosen ? 'border-semantic-error bg-semantic-error/10' : 'border-white/5 bg-slate-900/80'
-                                }`}>
-                                    {correct ? <Check className="h-5 w-5 text-semantic-success" /> : chosen ? <X className="h-5 w-5 text-semantic-error" /> : <span className="h-5 w-5" />}
-                                    <span className="flex-1">{option.text}</span>
-                                    {option.image_url && <img src={option.image_url} alt={`Option ${option.id}`} className="max-h-24 max-w-28 object-contain" />}
-                                </div>;
-                            })}
-                        </div>
-                        {outcome?.explanation && <div className="rounded-2xl border-2 border-brand-primary/40 bg-slate-900/80 p-5">
-                            <p className="flex items-center gap-2 text-xs font-black uppercase tracking-widest text-brand-primary"><AlertCircle className="h-4 w-4" /> Explanation</p>
-                            <p className="mt-3 text-sm leading-relaxed text-white">{outcome.explanation}</p>
-                        </div>}
-                        <div className="flex gap-3">
-                            <Button variant="secondary" onClick={() => setReviewIndex(value => value - 1)} disabled={reviewIndex === 0}>Previous</Button>
-                            <Button onClick={() => reviewIndex + 1 === reviewedAnswers.length ? setPhase('result') : setReviewIndex(value => value + 1)}>
-                                {reviewIndex + 1 === reviewedAnswers.length ? 'Back to Result' : 'Next'}
-                            </Button>
-                        </div>
-                    </div>;
-                })()}
+                <div className="mt-6 min-w-0 space-y-4">
+                    <p aria-live="polite" className="text-sm font-bold text-text-secondary">
+                        Question {reviewedAnswers[reviewIndex].question?.sequence_order ?? reviewIndex + 1} / {result.total_questions}
+                    </p>
+                    <ReviewCard item={reviewedAnswers[reviewIndex]} />
+                    <div className="grid grid-cols-2 gap-3">
+                        <Button className="min-h-12" variant="secondary" onClick={() => setReviewIndex(value => value - 1)}
+                            disabled={reviewIndex === 0}>Previous</Button>
+                        <Button className="min-h-12" onClick={() => reviewIndex + 1 === reviewedAnswers.length
+                            ? setPhase('result') : setReviewIndex(value => value + 1)}>
+                            {reviewIndex + 1 === reviewedAnswers.length ? 'Result' : 'Next'}
+                        </Button>
+                    </div>
+                </div>
             </div> : <Card className="mx-auto mt-12 max-w-xl space-y-6 p-8">
                 <div className="flex items-start justify-between gap-4">
                     <h1 className="text-2xl font-black">{isChapterQuiz ? chapter?.title || 'Chapter Quiz' : topic?.title || 'Topic Practice'}</h1>

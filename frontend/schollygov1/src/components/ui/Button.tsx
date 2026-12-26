@@ -51,6 +51,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     return (
       <motion.button
         ref={ref}
+        data-variant={variant}
         className={`${combinedClasses} ${primaryGlow}`.trim()}
         disabled={disabled || isLoading}
         aria-disabled={disabled || isLoading}

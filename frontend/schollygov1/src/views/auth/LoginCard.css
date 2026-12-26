@@ -1,0 +1,174 @@
+.sign-in-panel {
+  --line: color-mix(in srgb, var(--text-muted) 38%, var(--bg-surface));
+  --field: color-mix(in srgb, var(--bg-app) 52%, var(--bg-surface));
+  --accent: var(--color-brand-primary);
+}
+
+.auth-page .sign-in-panel {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 32px;
+  box-shadow: none;
+}
+.light .auth-page .sign-in-panel { --accent: #855600; }
+.sign-in-panel h1, .signup-title, .recovery-card #pinRecoveryTitle { font-size: 24px; line-height: 32px; letter-spacing: -.04em; font-weight: 750; }
+.sign-in-panel .intro { margin: 4px 0 24px; font-size: 14px; line-height: 20px; color: var(--text-secondary); }
+.sign-in-panel .login-method { margin-bottom: 20px; border-radius: 12px; padding: 4px; border-color: var(--line); }
+.sign-in-panel .login-method button { font-size: 14px; border-radius: 8px; }
+.sign-in-panel .login-method button[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--color-brand-primary); }
+.auth-page .sign-in-panel label, .recovery-card .login-form label { display: block; font-size: 14px; font-weight: 600; line-height: 20px; text-transform: none; letter-spacing: normal; color: var(--text-primary); margin: 0; }
+.sign-in-panel .identifier-row { position: relative; display: flex; gap: 8px; margin-top: 8px; }
+.sign-in-panel .identifier-row > :is(input, .prefix), .recovery-field input, .sign-in-panel .pin-boxes span {
+  border: 1px solid var(--line);
+  background: var(--field);
+  border-radius: 12px;
+  height: 50px;
+}
+.sign-in-panel .identifier-row input { flex: 1; min-width: 0; padding: 0 15px; outline: none; }
+.sign-in-panel .identifier-row input:focus { border-color: var(--color-brand-primary); }
+.sign-in-panel .identifier-row input[aria-invalid=true],
+.sign-in-panel .pin-row[data-invalid=true] .pin-boxes span { border-color: var(--color-semantic-error); }
+.sign-in-panel .prefix { display: flex; align-items: center; justify-content: center; width: 92px; font: 600 14px monospace; }
+.sign-in-panel .pin-field { position: relative; margin-top: 20px; }
+.sign-in-panel .pin-row { padding: 0; background: none; border: 0; }
+.sign-in-panel .pin-boxes { gap: 10px; }
+.sign-in-panel #loginFeedback { font-size: 12px; line-height: 16px; min-height: 40px; padding-top: 4px; }
+.sign-in-panel button[data-variant=primary] { min-height: 50px; padding: 10px 16px; border-radius: 12px; color: #111; background: var(--color-brand-primary); font-size: 14px; box-shadow: none; }
+.sign-in-panel .login-links { display: flex; justify-content: space-between; align-items: center; margin: 16px 0; }
+.sign-in-panel .card-link { color: var(--accent); text-decoration: underline; text-underline-offset: 4px; min-height: 44px; min-width: 44px; font-size: 14px; font-weight: 600; }
+.sign-in-panel .login-footer { border-top: 1px solid var(--line); padding-top: 20px; text-align: center; font-size: 14px; }
+@media (max-width: 519px) {
+  .auth-page .sign-in-panel { padding: 24px 20px; }
+  .sign-in-panel .pin-boxes { gap: 6px; }
+  .sign-in-panel .prefix { width: 76px; }
+  .sign-in-panel .identifier-row input { padding-inline: 10px; }
+}
+@media (max-height: 700px) {
+  .auth-page .sign-in-panel { padding-block: 16px; }
+  .sign-in-panel .intro, .sign-in-panel .login-method { margin-bottom: 12px; }
+  .sign-in-panel .login-links { margin: 4px 0; }
+  .sign-in-panel .login-footer { padding-top: 4px; }
+  .sign-in-panel .pin-field { margin-top: 8px; }
+}
+@media (max-height: 500px) {
+  .sign-in-panel .intro { display: none; }
+  .sign-in-panel #loginFeedback { min-height: 40px; padding-top: 4px; }
+}
+.sign-in-panel button[data-variant=primary] { text-transform: none; letter-spacing: normal; font-weight: 700; border: 0; }
+.sign-in-panel .pin-field label { line-height: 44px; margin-bottom: 8px; }
+.sign-in-panel .pin-row button { position: absolute; right: 0; top: 0; width: auto; display: flex; gap: 6px; padding-inline: 8px; font-size: 12px; font-weight: 600; }
+.sign-in-panel .pin-row button svg { width: 16px; }
+.sign-in-panel .pin-native:focus + .pin-boxes [data-current=true] { border-color: var(--color-brand-primary); }
+.sign-in-panel .pin-native { height: 50px; }
+.sign-in-panel .pin-native:focus { box-shadow: none; }
+.sign-in-panel .login-footer button { margin-left: 5px; }
+@media (max-height: 500px) {
+  .sign-in-panel .pin-field label { margin-bottom: 0; }
+  .sign-in-panel .login-method { margin-bottom: 6px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .auth-page .sign-in-panel { animation: auth-card-in 160ms ease-out; }
+  @keyframes auth-card-in { from { opacity: 0; } to { opacity: 1; } }
+}
+.recovery-card .recovery-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  margin: -8px 0 6px;
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
+}
+.recovery-card #pinRecoveryTitle { outline: none; }
+.auth-page .sign-in-panel .recovery-details label { display: flex; min-height: 44px; }
+.auth-page .sign-in-panel input[type=checkbox] { accent-color: var(--color-brand-primary); flex-shrink: 0; height: 18px; width: 18px; }
+
+.recovery-card .recovery-intro {
+  margin-top: 4px;
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 20px;
+}
+.recovery-card .recovery-field { margin-top: 18px; }
+.recovery-card .recovery-field input { margin-top: 8px; font-size: 16px; box-shadow: none; }
+.recovery-card .recovery-field input:focus { border-color: var(--color-brand-primary); }
+.recovery-card .pin-field { margin-top: 12px; }
+.recovery-card .pin-native { font-size: 16px; }
+@media (max-width: 519px), (max-height: 700px) {
+  .recovery-card .recovery-field { margin-top: 12px; }
+  .recovery-card .pin-field { margin-top: 6px; }
+  .recovery-card .pin-field label { margin-bottom: 2px; }
+}
+
+.sign-in-panel .identifier-row:has(.clear-identifier) input { padding-right: 44px; }
+.sign-in-panel .clear-identifier {
+  position: absolute;
+  top: 3px;
+  right: 2px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  color: var(--text-secondary);
+}
+.sign-in-panel .clear-identifier:hover { color: var(--text-primary); }
+.sign-in-panel .clear-identifier:focus-visible { outline: 2px solid var(--color-brand-primary); }
+
+/* Keep all cards centered when the longer recovery flow needs a scrollbar. */
+@media (min-width: 520px) {
+  html:has(.auth-page .sign-in-panel) { scrollbar-gutter: stable both-edges; }
+}
+@media (max-height: 380px) {
+  .auth-page .sign-in-panel { padding-top: 6px; }
+  .sign-in-panel .login-method { margin-bottom: 4px; }
+  .auth-page:has(.sign-in-panel) { padding-block: 0; }
+}
+
+/* Keep the full-width actions inside the card during motion hover and tap. */
+.sign-in-panel button[data-variant] { transform: none !important; }
+.sign-in-panel button[data-variant=primary]:enabled:hover { background: var(--color-brand-hover); }
+.signup-card label[for]:not(.pin-field label) { margin-bottom: 8px; }
+.signup-card input:not(.pin-native, [type=radio], [type=checkbox]) {
+  background: var(--field);
+  border-width: 1px;
+  border-radius: 12px;
+  padding-block: 0;
+  box-shadow: none;
+}
+.signup-card input.border-border-subtle { border-color: var(--line); }
+.signup-card input.border-border-subtle:focus { border-color: var(--color-brand-primary); }
+.sign-in-panel .recovery-details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 16px;
+  border-radius: 12px;
+  border-color: var(--line);
+  margin-bottom: 16px;
+}
+.recovery-card .recovery-details { margin-bottom: 0; }
+.sign-in-panel .recovery-details > * { margin: 0; }
+.sign-in-panel .recovery-details [role=status]:empty { position: absolute; }
+.sign-in-panel .recovery-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.sign-in-panel .recovery-actions button {
+  min-height: 44px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--field);
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: normal;
+  box-shadow: none;
+}
+.sign-in-panel .recovery-actions button:hover { border-color: var(--color-brand-primary); }
+.sign-in-panel .recovery-actions button span { display: none; }
+@media (max-width: 399px) {
+  .sign-in-panel .recovery-details { padding: 12px; }
+  .signup-title { font-size: 20px; line-height: 26px; }
+}
