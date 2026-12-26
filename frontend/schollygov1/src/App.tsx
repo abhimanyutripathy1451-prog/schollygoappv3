@@ -488,7 +488,7 @@ function AppRoutes() {
           onLogout={handleLogout}
         />
 
-        <div className="relative z-10 h-full w-full">
+        <div className="relative z-10 min-h-full w-full">
           <AnimatePresence mode="wait">
             <motion.div
               key={currentRoute}
@@ -496,7 +496,7 @@ function AppRoutes() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -15 }}
               transition={{ duration: 0.25, ease: "easeOut" }}
-              className="h-full w-full"
+              className="min-h-full w-full"
             >
               <Suspense fallback={<StudyPageLoader overlay />}>
                 {renderContent()}

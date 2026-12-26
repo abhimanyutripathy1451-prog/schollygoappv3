@@ -311,6 +311,8 @@ export default function V2TopicPracticeArena({ topic, chapter, apiBase, onBack, 
         }
     };
 
+    const topRef = useRef<HTMLDivElement>(null);
+
     const continueRound = () => {
         if (readyToComplete) {
             void complete();
@@ -322,6 +324,7 @@ export default function V2TopicPracticeArena({ topic, chapter, apiBase, onBack, 
             setFeedback(null);
             questionStartedAt.current = Date.now();
             setPhase('question');
+            topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         } else {
             setError('The next question is unavailable.');
         }
@@ -418,7 +421,7 @@ export default function V2TopicPracticeArena({ topic, chapter, apiBase, onBack, 
         </div>;
     }
 
-    return <div className="min-h-screen bg-bg-app px-4 py-6 text-white sm:px-6 md:py-8">
+    return <div ref={topRef} className="min-h-full bg-bg-app px-4 pt-6 pb-8 text-white sm:px-6 md:pl-20 md:pt-8 md:pb-12">
         <div className="mx-auto w-full max-w-[832px]">
             {(phase === 'question' || phase === 'feedback') && question ? <>
                 <div className="flex items-center justify-between gap-4 text-xs font-black uppercase tracking-widest text-blue-300">
@@ -455,13 +458,13 @@ export default function V2TopicPracticeArena({ topic, chapter, apiBase, onBack, 
                             onClick={() => setSelected(current => question.question_type === 'msq'
                                 ? current.includes(option.id) ? current.filter(id => id !== option.id) : [...current, option.id]
                                 : [option.id])}
-                            className={`focus-visible:outline-2 focus-visible:outline-brand-primary flex min-h-[72px] w-full items-center gap-4 rounded-3xl border-2 px-5 py-4 text-left text-base font-bold transition-colors sm:text-lg ${
+                            className={`focus-visible:outline-2 focus-visible:outline-brand-primary flex min-h-[72px] w-full items-start gap-4 rounded-3xl border-2 px-5 py-4 text-left text-base font-bold transition-colors sm:text-lg ${
                                 isCorrect ? 'border-semantic-success bg-semantic-success/10' :
                                 isWrongSelection ? 'border-semantic-error bg-semantic-error/10' :
                                 isSelected ? 'border-brand-primary bg-brand-primary/10' :
                                 'border-border-subtle bg-bg-surface hover:border-brand-primary/40'
                             }`}>
-                            <span aria-hidden="true" className={`flex h-6 w-6 shrink-0 items-center justify-center border-2 ${question.question_type === 'msq' ? 'rounded-md' : 'rounded-full'} ${
+                            <span aria-hidden="true" className={`mt-1 flex h-6 w-6 shrink-0 items-center justify-center border-2 ${question.question_type === 'msq' ? 'rounded-md' : 'rounded-full'} ${
                                 isCorrect ? 'border-semantic-success text-semantic-success' :
                                 isWrongSelection ? 'border-semantic-error text-semantic-error' :
                                 isSelected ? 'border-brand-primary text-brand-primary' : 'border-slate-500'
@@ -470,7 +473,7 @@ export default function V2TopicPracticeArena({ topic, chapter, apiBase, onBack, 
                                     isWrongSelection ? <X className="h-4 w-4" strokeWidth={3} /> :
                                     isSelected ? <Check className="h-4 w-4" strokeWidth={3} /> : null}
                             </span>
-                            <span className="font-black text-text-primary">{String.fromCharCode(65 + index)}</span>
+                            <span className="mt-0.5 shrink-0 font-black text-text-primary">{String.fromCharCode(65 + index)}</span>
                             <div className="min-w-0 flex-1">
                                 <OptionContent option={option} question={question} />
                             </div>
@@ -494,11 +497,13 @@ export default function V2TopicPracticeArena({ topic, chapter, apiBase, onBack, 
                     <p className="mt-6 rounded-2xl bg-bg-surface p-5 text-text-secondary">Answer saved. Results appear when the Chapter Quiz is complete.</p>}
                 {error && <p role="alert" className="mt-5 text-semantic-error">{error}</p>}
                 {reportStatus && !reportOpen && <p role="status" className="mt-5 text-text-secondary">{reportStatus}</p>}
-                <button type="button" disabled={busy.current || (phase === 'question' && selected.length === 0)}
-                    onClick={() => phase === 'question' ? void submitAnswer(selected) : continueRound()}
-                    className="mt-8 flex min-h-14 w-full items-center justify-center rounded-xl bg-brand-primary px-5 text-sm font-black uppercase tracking-widest text-black transition-colors hover:bg-yellow-300 disabled:cursor-not-allowed disabled:opacity-50">
-                    {phase === 'question' ? (isChapterQuiz ? 'Submit Answer' : 'Check Answer') : readyToComplete ? 'Finish and Save Result' : 'Next Question'}
-                </button>
+                <div className="sticky bottom-20 md:bottom-0 z-20 -mx-4 mt-6 border-t border-white/10 bg-bg-app/95 px-4 pt-3 pb-4 backdrop-blur-md sm:-mx-6 sm:px-6">
+                    <button type="button" disabled={busy.current || (phase === 'question' && selected.length === 0)}
+                        onClick={() => phase === 'question' ? void submitAnswer(selected) : continueRound()}
+                        className="flex min-h-14 w-full items-center justify-center rounded-xl bg-brand-primary px-5 text-sm font-black uppercase tracking-widest text-black shadow-[0_0_20px_rgba(250,204,21,0.2)] transition-colors hover:bg-yellow-300 disabled:cursor-not-allowed disabled:opacity-50">
+                        {phase === 'question' ? (isChapterQuiz ? 'Submit Answer' : 'Check Answer') : readyToComplete ? 'Finish and Save Result' : 'Next Question'}
+                    </button>
+                </div>
             </> : phase === 'result' && result ? <div className="mx-auto flex min-h-[80vh] max-w-2xl flex-col items-center justify-center py-12 text-center">
                 <h1 className="max-w-2xl text-4xl font-black leading-tight tracking-tight text-text-primary sm:text-5xl">
                     {result.score / result.total_questions >= 0.8 ? 'Excellent Work!' : 'Keep Going! Practice Makes Perfect.'}
@@ -546,7 +551,7 @@ export default function V2TopicPracticeArena({ topic, chapter, apiBase, onBack, 
                         Question {reviewedAnswers[reviewIndex].question?.sequence_order ?? reviewIndex + 1} / {result.total_questions}
                     </p>
                     <ReviewCard item={reviewedAnswers[reviewIndex]} />
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="sticky bottom-20 md:bottom-0 z-20 -mx-4 grid grid-cols-2 gap-3 border-t border-white/10 bg-bg-app/95 px-4 pt-3 pb-4 backdrop-blur-md sm:-mx-6 sm:px-6">
                         <Button className="min-h-12" variant="secondary" onClick={() => setReviewIndex(value => value - 1)}
                             disabled={reviewIndex === 0}>Previous</Button>
                         <Button className="min-h-12" onClick={() => reviewIndex + 1 === reviewedAnswers.length

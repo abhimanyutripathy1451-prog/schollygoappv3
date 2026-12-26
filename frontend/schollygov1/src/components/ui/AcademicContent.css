@@ -1,4 +1,4 @@
-﻿.academic {
+.academic {
     min-width: 0;
     max-width: 100%;
     color: var(--text-primary);
@@ -23,12 +23,29 @@
     outline: 2px solid currentColor;
     outline-offset: -2px;
 }
-.academic table { width: 100%; border-collapse: collapse; font-size: 1rem; }
+.academic table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.95rem;
+    table-layout: fixed;
+}
 .academic :is(th, td) {
-    padding: .5rem .75rem;
+    padding: .625rem .75rem;
     border: 1px solid var(--border-subtle);
-    min-width: 6rem;
-    overflow-wrap: normal;
+    vertical-align: top;
+    line-height: 1.5;
+    min-width: 0;
+    overflow-wrap: break-word;
+    word-break: normal;
+}
+.academic :is(th, td) > p {
+    margin: 0;
+}
+.academic th {
+    font-weight: 700;
+}
+.academic tr > :first-child {
+    vertical-align: top;
 }
 .academic th, .academic code, .academic pre { background: var(--bg-surface-elevated); }
 .academic :is(pre, code) {
