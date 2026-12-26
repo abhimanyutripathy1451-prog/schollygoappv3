@@ -15,7 +15,10 @@ FROM node:24-alpine AS session
 WORKDIR /app
 RUN mkdir /data && chown node:node /data && chmod 700 /data
 COPY session/ ./session/
+# A restrictive checkout umask can leave root-owned modules unreadable by node.
+RUN chmod 755 /app /app/session && chmod 644 /app/session/*.mjs
 USER node
+RUN node --check session/server.mjs && node --check session/proxy.mjs
 CMD ["node", "session/server.mjs"]
 
 # Production Stage
