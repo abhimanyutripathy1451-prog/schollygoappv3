@@ -15,6 +15,7 @@
 .academic-scroll, .academic-display, .academic-inline {
     max-width: 100%;
     overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
     display: block;
     overscroll-behavior-inline: contain;
 }
@@ -61,3 +62,24 @@
 .academic-image img { max-width: 100%; max-height: 22rem; object-fit: contain; margin-inline: auto; }
 .academic-option .academic-image img { max-height: 12rem; }
 .academic-option * { user-select: none; }
+
+@media (max-width: 639px) {
+    .academic {
+        font-size: 0.9375rem;
+    }
+    .academic-question {
+        font-size: 1.05rem;
+    }
+    .academic table {
+        font-size: 0.85rem;
+    }
+    .academic :is(th, td) {
+        padding: 0.45rem 0.5rem;
+    }
+    .academic-image img {
+        max-height: 15rem;
+    }
+    .academic-option .academic-image img {
+        max-height: 9rem;
+    }
+}

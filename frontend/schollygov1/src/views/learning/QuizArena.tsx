@@ -1128,12 +1128,12 @@ function LegacyQuizArena({
 
 export default function QuizArena(props: QuizArenaProps) {
     if (props.previewOnly && props.topic && props.quizType !== 'mistakes') {
-        return <div key={`topic-${props.topic.code || props.topic.id}`}><V2TopicPracticeArena topic={props.topic}
+        return <div key={`topic-${props.topic.code || props.topic.id}`} className="min-h-full w-full"><V2TopicPracticeArena topic={props.topic}
             apiBase={props.apiBase ?? API_BASE}
             onBack={props.onBack} onQuizComplete={props.onQuizComplete} /></div>;
     }
     if (!props.previewOnly && !props.topic && props.chapter && props.quizType !== 'mistakes') {
-        return <div key={`chapter-${props.chapter.code || props.chapter.id}`}><V2TopicPracticeArena chapter={props.chapter}
+        return <div key={`chapter-${props.chapter.code || props.chapter.id}`} className="min-h-full w-full"><V2TopicPracticeArena chapter={props.chapter}
             apiBase={props.apiBase ?? API_BASE}
             onBack={props.onBack} onQuizComplete={props.onQuizComplete} /></div>;
     }

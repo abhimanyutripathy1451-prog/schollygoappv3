@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AlertCircle, Check, ClipboardList, Home, Loader2, Play, RotateCcw, TriangleAlert, X } from 'lucide-react';
 import { AcademicContent } from '../../components/ui/AcademicContent';
 import { Card } from '../../components/ui/Card';
@@ -88,8 +89,8 @@ function ReviewCard({ item }: { item: ReviewedAnswer }) {
                         : chosen ? (knownKey ? 'Selected and incorrect' : 'Selected') : 'Not selected';
                     const style = correct ? 'border-semantic-success bg-semantic-success/10' :
                         chosen && knownKey ? 'border-semantic-error bg-semantic-error/10' : 'border-border-subtle bg-bg-surface';
-                    return <li key={option.id} className={'flex gap-3 rounded-2xl border-2 p-4 ' + style}>
-                        <span className="font-black">{String.fromCharCode(65 + index)}</span>
+                    return <li key={option.id} className={'flex items-start gap-2.5 sm:gap-3 rounded-2xl border-2 p-3 sm:p-4 ' + style}>
+                        <span className="mt-0.5 shrink-0 font-black">{String.fromCharCode(65 + index)}</span>
                         <div className="min-w-0 flex-1">
                             <OptionContent question={question} option={option} />
                             <span className="mt-2 flex items-center gap-1 text-xs font-bold">
@@ -402,53 +403,53 @@ export default function V2TopicPracticeArena({ topic, chapter, apiBase, onBack, 
     };
 
     if (!isChapterQuiz && !introReady) {
-        return <div className="min-h-screen bg-bg-app text-white flex items-center justify-center px-4 py-12">
-            <div className="relative w-full max-w-md rounded-[2.5rem] border border-brand-primary/30 bg-bg-surface px-8 py-9 shadow-[0_20px_70px_rgba(0,0,0,0.35)]">
+        return <div className="min-h-full bg-bg-app text-white flex items-center justify-center px-4 py-8 sm:py-12 md:pl-20">
+            <div className="relative w-full max-w-md rounded-3xl sm:rounded-[2.5rem] border border-brand-primary/30 bg-bg-surface px-5 py-7 sm:px-8 sm:py-9 shadow-[0_20px_70px_rgba(0,0,0,0.35)]">
                 <button type="button" onClick={requestLeave} aria-label="Leave quiz"
-                    className="absolute right-5 top-5 rounded-lg p-1 text-text-secondary hover:bg-white/10 hover:text-white"><X className="h-5 w-5" /></button>
-                <div className="mb-7 flex h-20 w-20 items-center justify-center rounded-full border border-brand-primary/10 bg-slate-950 text-brand-primary shadow-[0_0_24px_rgba(250,204,21,0.12)]">
-                    <Play className="h-9 w-9 fill-none" strokeWidth={2.5} />
+                    className="absolute right-4 top-4 sm:right-5 sm:top-5 rounded-lg p-1.5 text-text-secondary hover:bg-white/10 hover:text-white"><X className="h-5 w-5" /></button>
+                <div className="mx-auto mb-6 sm:mb-7 flex h-16 w-16 sm:h-20 sm:w-20 items-center justify-center rounded-full border border-brand-primary/10 bg-slate-950 text-brand-primary shadow-[0_0_24px_rgba(250,204,21,0.12)]">
+                    <Play className="h-7 w-7 sm:h-9 sm:w-9 fill-none" strokeWidth={2.5} />
                 </div>
                 <div className="text-center">
-                    <h1 className="text-3xl font-black text-white">{topic?.title || 'Topic Practice'}</h1>
-                    <span className="mt-6 inline-block rounded-full border border-white/20 px-4 py-1 text-xs font-black uppercase tracking-wide text-white">Practice Mode</span>
+                    <h1 className="text-2xl sm:text-3xl font-black text-white break-words">{topic?.title || 'Topic Practice'}</h1>
+                    <span className="mt-5 sm:mt-6 inline-block rounded-full border border-white/20 px-4 py-1 text-xs font-black uppercase tracking-wide text-white">Practice Mode</span>
                     <p className="mt-4 text-sm font-bold leading-relaxed text-text-secondary">Practise and earn XP<br />Immediate feedback</p>
                 </div>
-                <div className="mt-8 flex min-h-14 w-full items-center justify-center rounded-2xl bg-brand-primary/60 px-4 text-sm font-black uppercase tracking-widest text-black" aria-live="polite">
+                <div className="mt-7 sm:mt-8 flex min-h-12 sm:min-h-14 w-full items-center justify-center rounded-2xl bg-brand-primary/60 px-4 text-xs sm:text-sm font-black uppercase tracking-widest text-black" aria-live="polite">
                     Starting in {countdown}...
                 </div>
             </div>
         </div>;
     }
 
-    return <div ref={topRef} className="min-h-full bg-bg-app px-4 pt-6 pb-8 text-white sm:px-6 md:pl-20 md:pt-8 md:pb-12">
-        <div className="mx-auto w-full max-w-[832px]">
+    return <div ref={topRef} className="min-h-full bg-bg-app px-3 pt-4 pb-32 text-white sm:px-6 md:pl-20 md:pt-8 md:pb-28 lg:px-8 lg:pl-24">
+        <div className="mx-auto w-full max-w-[860px] min-w-0">
             {(phase === 'question' || phase === 'feedback') && question ? <>
-                <div className="flex items-center justify-between gap-4 text-xs font-black uppercase tracking-widest text-blue-300">
-                    <span>Question {question.sequence_order} / {totalQuestions}</span>
-                    <div className="flex items-center gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-4 text-[11px] sm:text-xs font-black uppercase tracking-widest text-blue-300">
+                    <span className="whitespace-nowrap">Question {question.sequence_order} / {totalQuestions}</span>
+                    <div className="flex items-center gap-3 sm:gap-4">
                         <button type="button" disabled={!question.question_id} onClick={() => { setReportStatus(null); setReportOpen(true); }}
-                            className="flex items-center gap-1.5 text-blue-300 hover:text-brand-primary disabled:cursor-not-allowed disabled:opacity-40">
-                            <TriangleAlert className="h-4 w-4" /> Report
+                            className="flex min-h-9 items-center gap-1.5 text-blue-300 hover:text-brand-primary disabled:cursor-not-allowed disabled:opacity-40">
+                            <TriangleAlert className="h-4 w-4 shrink-0" /> <span>Report</span>
                         </button>
                         <button type="button" onClick={requestLeave} disabled={busy.current} aria-label="Leave quiz"
-                            className="rounded-lg p-1 text-text-secondary hover:bg-white/10 hover:text-white disabled:opacity-40">
+                            className="flex h-9 w-9 items-center justify-center rounded-lg text-text-secondary hover:bg-white/10 hover:text-white disabled:opacity-40">
                             <X className="h-5 w-5" />
                         </button>
                     </div>
                 </div>
-                <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-white/10" role="progressbar"
+                <div className="mt-2.5 sm:mt-4 h-1.5 overflow-hidden rounded-full bg-white/10" role="progressbar"
                     aria-valuenow={question.sequence_order - 1} aria-valuemin={0} aria-valuemax={totalQuestions}>
                     <div className="h-full rounded-full bg-brand-primary transition-all duration-500"
                         style={{ width: `${100 * (question.sequence_order - 1) / totalQuestions}%` }} />
                 </div>
-                <section aria-label="Question" className="mt-9">
+                <section aria-label="Question" className="mt-5 sm:mt-8 min-w-0">
                     <Stem question={question} />
                 </section>
-                <p className="mt-2 text-sm font-black uppercase tracking-wide text-brand-primary">
+                <p className="mt-2 text-xs sm:text-sm font-black uppercase tracking-wide text-brand-primary">
                     {question.question_type === 'msq' ? 'Select all that apply' : 'Select one answer'}
                 </p>
-                <div role="group" aria-label="Answer options" className="mt-8 space-y-4">
+                <div role="group" aria-label="Answer options" className="mt-5 sm:mt-7 space-y-3 sm:space-y-4">
                     {question.options.map((option, index) => {
                         const isSelected = selected.includes(option.id);
                         const isCorrect = phase === 'feedback' && correctOptionIds(question, feedback).has(option.id);
@@ -458,20 +459,20 @@ export default function V2TopicPracticeArena({ topic, chapter, apiBase, onBack, 
                             onClick={() => setSelected(current => question.question_type === 'msq'
                                 ? current.includes(option.id) ? current.filter(id => id !== option.id) : [...current, option.id]
                                 : [option.id])}
-                            className={`focus-visible:outline-2 focus-visible:outline-brand-primary flex min-h-[72px] w-full items-start gap-4 rounded-3xl border-2 px-5 py-4 text-left text-base font-bold transition-colors sm:text-lg ${
+                            className={`focus-visible:outline-2 focus-visible:outline-brand-primary flex min-h-[56px] sm:min-h-[68px] w-full items-start gap-2.5 sm:gap-4 rounded-2xl sm:rounded-3xl border-2 px-3.5 py-3 sm:px-5 sm:py-4 text-left text-sm sm:text-base lg:text-lg font-bold transition-colors ${
                                 isCorrect ? 'border-semantic-success bg-semantic-success/10' :
                                 isWrongSelection ? 'border-semantic-error bg-semantic-error/10' :
                                 isSelected ? 'border-brand-primary bg-brand-primary/10' :
                                 'border-border-subtle bg-bg-surface hover:border-brand-primary/40'
                             }`}>
-                            <span aria-hidden="true" className={`mt-1 flex h-6 w-6 shrink-0 items-center justify-center border-2 ${question.question_type === 'msq' ? 'rounded-md' : 'rounded-full'} ${
+                            <span aria-hidden="true" className={`mt-0.5 sm:mt-1 flex h-5 w-5 sm:h-6 sm:w-6 shrink-0 items-center justify-center border-2 ${question.question_type === 'msq' ? 'rounded-md' : 'rounded-full'} ${
                                 isCorrect ? 'border-semantic-success text-semantic-success' :
                                 isWrongSelection ? 'border-semantic-error text-semantic-error' :
                                 isSelected ? 'border-brand-primary text-brand-primary' : 'border-slate-500'
                             }`}>
-                                {isCorrect ? <Check className="h-4 w-4" strokeWidth={3} /> :
-                                    isWrongSelection ? <X className="h-4 w-4" strokeWidth={3} /> :
-                                    isSelected ? <Check className="h-4 w-4" strokeWidth={3} /> : null}
+                                {isCorrect ? <Check className="h-3.5 w-3.5 sm:h-4 sm:w-4" strokeWidth={3} /> :
+                                    isWrongSelection ? <X className="h-3.5 w-3.5 sm:h-4 sm:w-4" strokeWidth={3} /> :
+                                    isSelected ? <Check className="h-3.5 w-3.5 sm:h-4 sm:w-4" strokeWidth={3} /> : null}
                             </span>
                             <span className="mt-0.5 shrink-0 font-black text-text-primary">{String.fromCharCode(65 + index)}</span>
                             <div className="min-w-0 flex-1">
@@ -482,34 +483,39 @@ export default function V2TopicPracticeArena({ topic, chapter, apiBase, onBack, 
                         </button>;
                     })}
                 </div>
-                {phase === 'feedback' && feedback && <div className="mt-6 rounded-2xl border-2 border-brand-primary/40 bg-bg-surface p-5 sm:p-6">
+                {phase === 'feedback' && feedback && <div className="mt-5 sm:mt-6 rounded-2xl border-2 border-brand-primary/40 bg-bg-surface p-4 sm:p-6">
                     {feedback.explanation ? <>
                         <p className="flex items-center gap-2 text-xs font-black uppercase tracking-widest text-brand-primary">
-                            <AlertCircle className="h-4 w-4" /> Explanation
+                            <AlertCircle className="h-4 w-4 shrink-0" /> Explanation
                         </p>
-                        <div className="mt-3" role="status">
+                        <div className="mt-2.5 sm:mt-3 min-w-0" role="status">
                             <AcademicContent variant="explanation" source={feedback.explanation}
                                 format={question.content_format_version} />
                         </div>
                     </> : <p className="font-bold">{feedback.is_correct ? 'Correct' : 'Not quite'}</p>}
                 </div>}
                 {phase === 'feedback' && isChapterQuiz && !feedback &&
-                    <p className="mt-6 rounded-2xl bg-bg-surface p-5 text-text-secondary">Answer saved. Results appear when the Chapter Quiz is complete.</p>}
-                {error && <p role="alert" className="mt-5 text-semantic-error">{error}</p>}
-                {reportStatus && !reportOpen && <p role="status" className="mt-5 text-text-secondary">{reportStatus}</p>}
-                <div className="sticky bottom-20 md:bottom-0 z-20 -mx-4 mt-6 border-t border-white/10 bg-bg-app/95 px-4 pt-3 pb-4 backdrop-blur-md sm:-mx-6 sm:px-6">
-                    <button type="button" disabled={busy.current || (phase === 'question' && selected.length === 0)}
-                        onClick={() => phase === 'question' ? void submitAnswer(selected) : continueRound()}
-                        className="flex min-h-14 w-full items-center justify-center rounded-xl bg-brand-primary px-5 text-sm font-black uppercase tracking-widest text-black shadow-[0_0_20px_rgba(250,204,21,0.2)] transition-colors hover:bg-yellow-300 disabled:cursor-not-allowed disabled:opacity-50">
-                        {phase === 'question' ? (isChapterQuiz ? 'Submit Answer' : 'Check Answer') : readyToComplete ? 'Finish and Save Result' : 'Next Question'}
-                    </button>
-                </div>
-            </> : phase === 'result' && result ? <div className="mx-auto flex min-h-[80vh] max-w-2xl flex-col items-center justify-center py-12 text-center">
-                <h1 className="max-w-2xl text-4xl font-black leading-tight tracking-tight text-text-primary sm:text-5xl">
+                    <p className="mt-5 sm:mt-6 rounded-2xl bg-bg-surface p-4 sm:p-5 text-sm sm:text-base text-text-secondary">Answer saved. Results appear when the Chapter Quiz is complete.</p>}
+                {error && <p role="alert" className="mt-4 text-sm text-semantic-error">{error}</p>}
+                {reportStatus && !reportOpen && <p role="status" className="mt-4 text-sm text-text-secondary">{reportStatus}</p>}
+                {typeof document !== 'undefined' && createPortal(
+                    <div className="fixed inset-x-0 bottom-20 md:bottom-0 z-40 border-t border-white/10 bg-bg-app/95 px-3 py-2.5 backdrop-blur-md sm:px-6 md:pl-20 md:py-3 lg:px-8 lg:pl-24 shadow-[0_-8px_30px_rgba(0,0,0,0.45)]">
+                        <div className="mx-auto w-full max-w-[860px]">
+                            <button type="button" disabled={busy.current || (phase === 'question' && selected.length === 0)}
+                                onClick={() => phase === 'question' ? void submitAnswer(selected) : continueRound()}
+                                className="flex min-h-12 sm:min-h-14 w-full items-center justify-center rounded-xl bg-brand-primary px-4 sm:px-5 text-xs sm:text-sm font-black uppercase tracking-widest text-black shadow-[0_0_20px_rgba(250,204,21,0.2)] transition-colors hover:bg-yellow-300 disabled:cursor-not-allowed disabled:opacity-50">
+                                {phase === 'question' ? (isChapterQuiz ? 'Submit Answer' : 'Check Answer') : readyToComplete ? 'Finish and Save Result' : 'Next Question'}
+                            </button>
+                        </div>
+                    </div>,
+                    document.body
+                )}
+            </> : phase === 'result' && result ? <div className="mx-auto flex min-h-[60vh] sm:min-h-[75vh] max-w-2xl flex-col items-center justify-center py-8 sm:py-12 text-center">
+                <h1 className="max-w-2xl text-2xl sm:text-4xl lg:text-5xl font-black leading-tight tracking-tight text-text-primary">
                     {result.score / result.total_questions >= 0.8 ? 'Excellent Work!' : 'Keep Going! Practice Makes Perfect.'}
                 </h1>
                 <p className="mt-3 text-xs font-black uppercase tracking-widest text-text-secondary">{isChapterQuiz ? chapter?.title || 'Chapter Quiz' : topic?.title || 'Topic Practice'}</p>
-                <div className="mt-8 w-full max-w-md rounded-[2rem] border border-border-subtle bg-bg-surface px-6 py-7 shadow-xl">
+                <div className="mt-6 sm:mt-8 w-full max-w-md rounded-3xl sm:rounded-[2rem] border border-border-subtle bg-bg-surface px-4 py-6 sm:px-6 sm:py-7 shadow-xl">
                     <h2 className="text-xl font-black text-text-primary">{isChapterQuiz ? 'Chapter Quiz Result' : 'Practice Result'}</h2>
                     <p className="mt-5 text-xs font-black uppercase tracking-wider text-text-secondary">Accuracy: {result.score} / {result.total_questions} correct</p>
                     <div className="mt-4 h-4 overflow-hidden rounded-full bg-border-subtle" role="progressbar" aria-valuenow={result.score}
@@ -551,14 +557,19 @@ export default function V2TopicPracticeArena({ topic, chapter, apiBase, onBack, 
                         Question {reviewedAnswers[reviewIndex].question?.sequence_order ?? reviewIndex + 1} / {result.total_questions}
                     </p>
                     <ReviewCard item={reviewedAnswers[reviewIndex]} />
-                    <div className="sticky bottom-20 md:bottom-0 z-20 -mx-4 grid grid-cols-2 gap-3 border-t border-white/10 bg-bg-app/95 px-4 pt-3 pb-4 backdrop-blur-md sm:-mx-6 sm:px-6">
-                        <Button className="min-h-12" variant="secondary" onClick={() => setReviewIndex(value => value - 1)}
-                            disabled={reviewIndex === 0}>Previous</Button>
-                        <Button className="min-h-12" onClick={() => reviewIndex + 1 === reviewedAnswers.length
-                            ? setPhase('result') : setReviewIndex(value => value + 1)}>
-                            {reviewIndex + 1 === reviewedAnswers.length ? 'Result' : 'Next'}
-                        </Button>
-                    </div>
+                    {typeof document !== 'undefined' && createPortal(
+                        <div className="fixed inset-x-0 bottom-20 md:bottom-0 z-40 border-t border-white/10 bg-bg-app/95 px-3 py-2.5 backdrop-blur-md sm:px-6 md:pl-20 md:py-3 lg:px-8 lg:pl-24 shadow-[0_-8px_30px_rgba(0,0,0,0.45)]">
+                            <div className="mx-auto grid w-full max-w-2xl grid-cols-2 gap-2.5 sm:gap-3">
+                                <Button className="min-h-12" variant="secondary" onClick={() => setReviewIndex(value => value - 1)}
+                                    disabled={reviewIndex === 0}>Previous</Button>
+                                <Button className="min-h-12" onClick={() => reviewIndex + 1 === reviewedAnswers.length
+                                    ? setPhase('result') : setReviewIndex(value => value + 1)}>
+                                    {reviewIndex + 1 === reviewedAnswers.length ? 'Result' : 'Next'}
+                                </Button>
+                            </div>
+                        </div>,
+                        document.body
+                    )}
                 </div>
             </div> : <Card className="mx-auto mt-12 max-w-xl space-y-6 p-8">
                 <div className="flex items-start justify-between gap-4">
@@ -575,9 +586,9 @@ export default function V2TopicPracticeArena({ topic, chapter, apiBase, onBack, 
                 </div>}
             </Card>}
         </div>
-        {reportOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
-            <div role="dialog" aria-modal="true" aria-label="Report question" className="w-full max-w-md space-y-4 rounded-3xl border border-white/10 bg-bg-surface p-6 shadow-2xl">
-                <h2 className="text-xl font-black">Report this question</h2>
+        {reportOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-4">
+            <div role="dialog" aria-modal="true" aria-label="Report question" className="w-full max-w-md max-h-[90vh] overflow-y-auto space-y-4 rounded-2xl sm:rounded-3xl border border-white/10 bg-bg-surface p-5 sm:p-6 shadow-2xl">
+                <h2 className="text-lg sm:text-xl font-black">Report this question</h2>
                 <label className="block text-sm font-bold text-text-secondary">Issue
                     <select value={reportIssue} onChange={event => setReportIssue(event.target.value)} className="mt-2 w-full rounded-xl border border-white/10 bg-bg-app p-3 text-white">
                         <option value="unclear">Unclear question</option>
@@ -591,15 +602,15 @@ export default function V2TopicPracticeArena({ topic, chapter, apiBase, onBack, 
                         className="mt-2 w-full rounded-xl border border-white/10 bg-bg-app p-3 text-white" />
                 </label>
                 {reportStatus && <p role="alert" className="text-sm text-semantic-error">{reportStatus}</p>}
-                <div className="flex gap-3">
-                    <Button onClick={() => void submitReport()} disabled={reportSending}>{reportSending ? 'Sending...' : 'Send report'}</Button>
-                    <Button variant="secondary" onClick={() => setReportOpen(false)} disabled={reportSending}>Cancel</Button>
+                <div className="flex flex-col-reverse sm:flex-row gap-2.5 sm:gap-3">
+                    <Button onClick={() => void submitReport()} disabled={reportSending} className="w-full sm:w-auto">{reportSending ? 'Sending...' : 'Send report'}</Button>
+                    <Button variant="secondary" onClick={() => setReportOpen(false)} disabled={reportSending} className="w-full sm:w-auto">Cancel</Button>
                 </div>
             </div>
         </div>}
-        {discardOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
+        {discardOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-4 backdrop-blur-sm">
             <div role="dialog" aria-modal="true" aria-labelledby="discard-title"
-                className="w-full max-w-md rounded-3xl border border-brand-primary/30 bg-bg-surface p-6 text-center shadow-2xl sm:p-8">
+                className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl sm:rounded-3xl border border-brand-primary/30 bg-bg-surface p-5 sm:p-8 text-center shadow-2xl">
                 <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full border border-brand-primary/30 bg-brand-primary/10 text-brand-primary">
                     <TriangleAlert className="h-8 w-8" />
                 </div>
