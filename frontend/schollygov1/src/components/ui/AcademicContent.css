@@ -42,6 +42,14 @@
 .academic :is(th, td) > p {
     margin: 0;
 }
+/* Keep wide ledgers readable inside their existing local scroll container. */
+.academic table:has(tr > :nth-child(4)) {
+    table-layout: auto;
+}
+.academic table:has(tr > :nth-child(4)) :is(th, td) {
+    min-width: 6.5rem;
+    overflow-wrap: anywhere;
+}
 .academic th {
     font-weight: 700;
 }

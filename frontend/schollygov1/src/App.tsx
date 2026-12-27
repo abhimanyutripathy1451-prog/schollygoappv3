@@ -455,7 +455,7 @@ function AppRoutes() {
   ];
 
   return (
-    <div className="flex h-screen w-full overflow-hidden overflow-x-hidden bg-bg-app text-text-primary font-sans selection:bg-brand-primary/30 selection:text-white relative">
+    <div className="flex h-dvh w-full overflow-hidden overflow-x-hidden bg-bg-app text-text-primary font-sans selection:bg-brand-primary/30 selection:text-white relative">
       <PWAInstallBanner />
       
       {/* Desktop Sidebar / Navigation */}
@@ -470,7 +470,7 @@ function AppRoutes() {
       />
 
       {/* Main Content Area */}
-      <main ref={mainRef} className="flex-1 overflow-y-auto relative bg-transparent pb-24 md:pb-8">
+      <main ref={mainRef} className="peer min-w-0 flex-1 overflow-y-auto relative bg-transparent pb-24 md:pb-8 [--quiz-header:4rem] has-[.quiz-active]:overflow-hidden has-[.quiz-active]:pb-0">
         
         {/* Decorative Background Glows & Pattern */}
         <BackgroundPattern />
@@ -507,7 +507,7 @@ function AppRoutes() {
       </main>
 
       {/* Mobile Bottom Tab Bar */}
-      <div className="md:hidden fixed bottom-0 left-0 w-full bg-bg-app border-t border-white/5 pb-4 z-50">
+      <div className="peer-has-[.quiz-active]:hidden md:hidden fixed bottom-0 left-0 w-full bg-bg-app border-t border-white/5 pb-4 z-50">
         <div className="flex justify-around items-center h-16 px-2">
           {navItems.map((item) => {
             const Icon = item.icon;

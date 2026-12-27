@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+
 import { AlertCircle, Check, ClipboardList, Home, Loader2, Play, RotateCcw, TriangleAlert, X } from 'lucide-react';
 import { AcademicContent } from '../../components/ui/AcademicContent';
 import { Card } from '../../components/ui/Card';
@@ -119,6 +119,14 @@ function errorMessage(data: any, status: number): string {
     return `Quiz request failed (${status}).`;
 }
 
+function QuizActionBar({ children, review = false }: { children: React.ReactNode; review?: boolean }) {
+    return <footer aria-label="Quiz actions" className="shrink-0 border-t border-white/10 bg-bg-app px-3 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] sm:px-6 md:pl-20 lg:px-8 lg:pl-24">
+        <div className={review ? 'mx-auto grid max-w-2xl grid-cols-2 gap-3' : 'mx-auto max-w-[860px] flex justify-end'}>
+            {children}
+        </div>
+    </footer>;
+}
+
 export default function V2TopicPracticeArena({ topic, chapter, apiBase, onBack, onQuizComplete }: {
     topic?: any;
     chapter?: any;
@@ -136,6 +144,7 @@ export default function V2TopicPracticeArena({ topic, chapter, apiBase, onBack, 
     const sessionId = useRef<string | null>(null);
     const completed = useRef(false);
     const questionStartedAt = useRef(Date.now());
+    const [submitting, setSubmitting] = useState(false);
     const busy = useRef(false);
     const pendingAnswer = useRef<{ questionId: number; selected_option_ids: string[]; hinted: boolean; time_spent_seconds: number } | null>(null);
     const [retry, setRetry] = useState(0);
@@ -263,6 +272,7 @@ export default function V2TopicPracticeArena({ topic, chapter, apiBase, onBack, 
     const submitAnswer = async (choice: string[]) => {
         if (!sessionId.current || !question || busy.current) return;
         busy.current = true;
+        setSubmitting(true);
         setError(null);
         try {
             const seconds = Math.min(3600, Math.max(0, Math.round((Date.now() - questionStartedAt.current) / 1000)));
@@ -287,6 +297,7 @@ export default function V2TopicPracticeArena({ topic, chapter, apiBase, onBack, 
             setError(cause instanceof Error ? cause.message : 'Unable to submit answer.');
         } finally {
             busy.current = false;
+            setSubmitting(false);
         }
     };
 
@@ -313,6 +324,29 @@ export default function V2TopicPracticeArena({ topic, chapter, apiBase, onBack, 
     };
 
     const topRef = useRef<HTMLDivElement>(null);
+    const feedbackRef = useRef<HTMLDivElement>(null);
+    const [advanceLocked, setAdvanceLocked] = useState(false);
+    const active = phase === 'question' || phase === 'feedback' || phase === 'review';
+
+    useLayoutEffect(() => {
+        const panel = topRef.current;
+        if (!panel) return;
+        const main = panel.closest('main');
+        if (main) main.scrollTop = 0;
+        if (phase === 'feedback') {
+            const notice = feedbackRef.current;
+            if (notice) {
+                notice.focus({ preventScroll: true });
+                const top = notice.getBoundingClientRect().top - panel.getBoundingClientRect().top;
+                if (top < 0 || top + notice.offsetHeight > panel.clientHeight) panel.scrollTop += top - 12;
+            }
+            setAdvanceLocked(true);
+            const timer = window.setTimeout(() => setAdvanceLocked(false), 450);
+            return () => window.clearTimeout(timer);
+        }
+        panel.scrollTop = 0;
+        if (phase === 'question') panel.focus({ preventScroll: true });
+    }, [phase, question?.issued_question_id, reviewIndex, introReady]);
 
     const continueRound = () => {
         if (readyToComplete) {
@@ -325,7 +359,7 @@ export default function V2TopicPracticeArena({ topic, chapter, apiBase, onBack, 
             setFeedback(null);
             questionStartedAt.current = Date.now();
             setPhase('question');
-            topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            setReportStatus(null);
         } else {
             setError('The next question is unavailable.');
         }
@@ -422,18 +456,20 @@ export default function V2TopicPracticeArena({ topic, chapter, apiBase, onBack, 
         </div>;
     }
 
-    return <div ref={topRef} className="min-h-full bg-bg-app px-3 pt-4 pb-32 text-white sm:px-6 md:pl-20 md:pt-8 md:pb-28 lg:px-8 lg:pl-24">
+    return <div className={active ? 'quiz-active flex h-[calc(100dvh-var(--quiz-header,0px))] flex-col bg-bg-app text-white' : 'min-h-full bg-bg-app text-white'}>
+        <div ref={topRef} tabIndex={-1} aria-label="Quiz content"
+            className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pt-4 pb-5 outline-none sm:px-6 md:pl-20 md:pt-8 lg:px-8 lg:pl-24 [@media(max-height:500px)]:pt-1">
         <div className="mx-auto w-full max-w-[860px] min-w-0">
             {(phase === 'question' || phase === 'feedback') && question ? <>
                 <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-4 text-[11px] sm:text-xs font-black uppercase tracking-widest text-blue-300">
                     <span className="whitespace-nowrap">Question {question.sequence_order} / {totalQuestions}</span>
                     <div className="flex items-center gap-3 sm:gap-4">
-                        <button type="button" disabled={!question.question_id} onClick={() => { setReportStatus(null); setReportOpen(true); }}
-                            className="flex min-h-9 items-center gap-1.5 text-blue-300 hover:text-brand-primary disabled:cursor-not-allowed disabled:opacity-40">
+                        <button type="button" disabled={submitting || !question.question_id} onClick={() => { setReportStatus(null); setReportOpen(true); }}
+                            className="flex min-h-11 items-center gap-1.5 text-blue-300 hover:text-brand-primary disabled:cursor-not-allowed disabled:opacity-40">
                             <TriangleAlert className="h-4 w-4 shrink-0" /> <span>Report</span>
                         </button>
-                        <button type="button" onClick={requestLeave} disabled={busy.current} aria-label="Leave quiz"
-                            className="flex h-9 w-9 items-center justify-center rounded-lg text-text-secondary hover:bg-white/10 hover:text-white disabled:opacity-40">
+                        <button type="button" onClick={requestLeave} disabled={submitting} aria-label="Leave quiz"
+                            className="flex h-11 w-11 items-center justify-center rounded-lg text-text-secondary hover:bg-white/10 hover:text-white disabled:opacity-40">
                             <X className="h-5 w-5" />
                         </button>
                     </div>
@@ -443,23 +479,23 @@ export default function V2TopicPracticeArena({ topic, chapter, apiBase, onBack, 
                     <div className="h-full rounded-full bg-brand-primary transition-all duration-500"
                         style={{ width: `${100 * (question.sequence_order - 1) / totalQuestions}%` }} />
                 </div>
-                <section aria-label="Question" className="mt-5 sm:mt-8 min-w-0">
+                <section aria-label="Question" className="mt-5 sm:mt-8 min-w-0 [@media(max-height:500px)]:mt-2">
                     <Stem question={question} />
                 </section>
                 <p className="mt-2 text-xs sm:text-sm font-black uppercase tracking-wide text-brand-primary">
                     {question.question_type === 'msq' ? 'Select all that apply' : 'Select one answer'}
                 </p>
-                <div role="group" aria-label="Answer options" className="mt-5 sm:mt-7 space-y-3 sm:space-y-4">
+                <div role="group" aria-label="Answer options" className="mt-5 sm:mt-7 space-y-3 sm:space-y-4 [@media(max-height:500px)]:mt-2 [@media(max-height:500px)]:space-y-2">
                     {question.options.map((option, index) => {
                         const isSelected = selected.includes(option.id);
                         const isCorrect = phase === 'feedback' && correctOptionIds(question, feedback).has(option.id);
                         const isWrongSelection = phase === 'feedback' && feedback?.is_correct === false && isSelected && !isCorrect;
-                        return <button key={option.id} type="button" disabled={phase === 'feedback' || busy.current}
+                        return <button key={option.id} type="button" disabled={phase === 'feedback' || submitting}
                             aria-pressed={isSelected}
                             onClick={() => setSelected(current => question.question_type === 'msq'
                                 ? current.includes(option.id) ? current.filter(id => id !== option.id) : [...current, option.id]
                                 : [option.id])}
-                            className={`focus-visible:outline-2 focus-visible:outline-brand-primary flex min-h-[56px] sm:min-h-[68px] w-full items-start gap-2.5 sm:gap-4 rounded-2xl sm:rounded-3xl border-2 px-3.5 py-3 sm:px-5 sm:py-4 text-left text-sm sm:text-base lg:text-lg font-bold transition-colors ${
+                            className={`focus-visible:outline-2 focus-visible:outline-brand-primary flex min-h-[56px] sm:min-h-[68px] [@media(max-height:500px)]:min-h-12 [@media(max-height:500px)]:py-2 w-full items-start gap-2.5 sm:gap-4 rounded-2xl sm:rounded-3xl border-2 px-3.5 py-3 sm:px-5 sm:py-4 text-left text-sm sm:text-base lg:text-lg font-bold transition-colors ${
                                 isCorrect ? 'border-semantic-success bg-semantic-success/10' :
                                 isWrongSelection ? 'border-semantic-error bg-semantic-error/10' :
                                 isSelected ? 'border-brand-primary bg-brand-primary/10' :
@@ -483,10 +519,11 @@ export default function V2TopicPracticeArena({ topic, chapter, apiBase, onBack, 
                         </button>;
                     })}
                 </div>
-                {phase === 'feedback' && feedback && <div className="mt-5 sm:mt-6 rounded-2xl border-2 border-brand-primary/40 bg-bg-surface p-4 sm:p-6">
+                {phase === 'feedback' && <div ref={feedbackRef} tabIndex={-1} className="outline-none">
+                {feedback && <div className="mt-5 sm:mt-6 rounded-2xl border-2 border-brand-primary/40 bg-bg-surface p-4 sm:p-6">
                     {feedback.explanation ? <>
                         <p className="flex items-center gap-2 text-xs font-black uppercase tracking-widest text-brand-primary">
-                            <AlertCircle className="h-4 w-4 shrink-0" /> Explanation
+                            <AlertCircle className="h-4 w-4 shrink-0" /> {feedback.is_correct == null ? 'Explanation' : feedback.is_correct ? 'Correct - Explanation' : 'Not quite - Explanation'}
                         </p>
                         <div className="mt-2.5 sm:mt-3 min-w-0" role="status">
                             <AcademicContent variant="explanation" source={feedback.explanation}
@@ -496,20 +533,9 @@ export default function V2TopicPracticeArena({ topic, chapter, apiBase, onBack, 
                 </div>}
                 {phase === 'feedback' && isChapterQuiz && !feedback &&
                     <p className="mt-5 sm:mt-6 rounded-2xl bg-bg-surface p-4 sm:p-5 text-sm sm:text-base text-text-secondary">Answer saved. Results appear when the Chapter Quiz is complete.</p>}
+                </div>}
                 {error && <p role="alert" className="mt-4 text-sm text-semantic-error">{error}</p>}
                 {reportStatus && !reportOpen && <p role="status" className="mt-4 text-sm text-text-secondary">{reportStatus}</p>}
-                {typeof document !== 'undefined' && createPortal(
-                    <div className="fixed inset-x-0 bottom-20 md:bottom-0 z-40 border-t border-white/10 bg-bg-app/95 px-3 py-2.5 backdrop-blur-md sm:px-6 md:pl-20 md:py-3 lg:px-8 lg:pl-24 shadow-[0_-8px_30px_rgba(0,0,0,0.45)]">
-                        <div className="mx-auto w-full max-w-[860px]">
-                            <button type="button" disabled={busy.current || (phase === 'question' && selected.length === 0)}
-                                onClick={() => phase === 'question' ? void submitAnswer(selected) : continueRound()}
-                                className="flex min-h-12 sm:min-h-14 w-full items-center justify-center rounded-xl bg-brand-primary px-4 sm:px-5 text-xs sm:text-sm font-black uppercase tracking-widest text-black shadow-[0_0_20px_rgba(250,204,21,0.2)] transition-colors hover:bg-yellow-300 disabled:cursor-not-allowed disabled:opacity-50">
-                                {phase === 'question' ? (isChapterQuiz ? 'Submit Answer' : 'Check Answer') : readyToComplete ? 'Finish and Save Result' : 'Next Question'}
-                            </button>
-                        </div>
-                    </div>,
-                    document.body
-                )}
             </> : phase === 'result' && result ? <div className="mx-auto flex min-h-[60vh] sm:min-h-[75vh] max-w-2xl flex-col items-center justify-center py-8 sm:py-12 text-center">
                 <h1 className="max-w-2xl text-2xl sm:text-4xl lg:text-5xl font-black leading-tight tracking-tight text-text-primary">
                     {result.score / result.total_questions >= 0.8 ? 'Excellent Work!' : 'Keep Going! Practice Makes Perfect.'}
@@ -557,19 +583,6 @@ export default function V2TopicPracticeArena({ topic, chapter, apiBase, onBack, 
                         Question {reviewedAnswers[reviewIndex].question?.sequence_order ?? reviewIndex + 1} / {result.total_questions}
                     </p>
                     <ReviewCard item={reviewedAnswers[reviewIndex]} />
-                    {typeof document !== 'undefined' && createPortal(
-                        <div className="fixed inset-x-0 bottom-20 md:bottom-0 z-40 border-t border-white/10 bg-bg-app/95 px-3 py-2.5 backdrop-blur-md sm:px-6 md:pl-20 md:py-3 lg:px-8 lg:pl-24 shadow-[0_-8px_30px_rgba(0,0,0,0.45)]">
-                            <div className="mx-auto grid w-full max-w-2xl grid-cols-2 gap-2.5 sm:gap-3">
-                                <Button className="min-h-12" variant="secondary" onClick={() => setReviewIndex(value => value - 1)}
-                                    disabled={reviewIndex === 0}>Previous</Button>
-                                <Button className="min-h-12" onClick={() => reviewIndex + 1 === reviewedAnswers.length
-                                    ? setPhase('result') : setReviewIndex(value => value + 1)}>
-                                    {reviewIndex + 1 === reviewedAnswers.length ? 'Result' : 'Next'}
-                                </Button>
-                            </div>
-                        </div>,
-                        document.body
-                    )}
                 </div>
             </div> : <Card className="mx-auto mt-12 max-w-xl space-y-6 p-8">
                 <div className="flex items-start justify-between gap-4">
@@ -586,6 +599,23 @@ export default function V2TopicPracticeArena({ topic, chapter, apiBase, onBack, 
                 </div>}
             </Card>}
         </div>
+        </div>
+        {(phase === 'question' || phase === 'feedback') && question && <QuizActionBar>
+            <button type="button" disabled={submitting || (phase === 'question' ? !selected.length : advanceLocked)}
+                onClick={() => phase === 'question' ? void submitAnswer(selected) : continueRound()}
+                className="flex min-h-12 gap-2 md:max-w-sm w-full items-center justify-center rounded-xl bg-brand-primary px-4 sm:px-5 text-xs sm:text-sm font-black uppercase tracking-widest text-black shadow-[0_0_20px_rgba(250,204,21,0.2)] transition-colors hover:bg-yellow-300 disabled:cursor-not-allowed disabled:opacity-50">
+                {submitting && <Loader2 aria-hidden className="h-5 w-5 animate-spin" />}
+                {submitting ? (isChapterQuiz ? 'Submitting...' : 'Checking...') : phase === 'question' ? (isChapterQuiz ? 'Submit Answer' : 'Check Answer') : readyToComplete ? 'Finish and Save Result' : 'Next Question'}
+            </button>
+        </QuizActionBar>}
+        {phase === 'review' && result && <QuizActionBar review>
+            <Button size="sm" className="min-h-12" variant="secondary" onClick={() => setReviewIndex(value => value - 1)}
+                disabled={reviewIndex === 0}>Previous</Button>
+            <Button size="sm" className="min-h-12" onClick={() => reviewIndex + 1 === reviewedAnswers.length
+                ? setPhase('result') : setReviewIndex(value => value + 1)}>
+                {reviewIndex + 1 === reviewedAnswers.length ? 'Result' : 'Next'}
+            </Button>
+        </QuizActionBar>}
         {reportOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-4">
             <div role="dialog" aria-modal="true" aria-label="Report question" className="w-full max-w-md max-h-[90vh] overflow-y-auto space-y-4 rounded-2xl sm:rounded-3xl border border-white/10 bg-bg-surface p-5 sm:p-6 shadow-2xl">
                 <h2 className="text-lg sm:text-xl font-black">Report this question</h2>
